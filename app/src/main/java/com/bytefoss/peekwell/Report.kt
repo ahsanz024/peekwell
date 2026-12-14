@@ -11,6 +11,7 @@ import android.view.Surface
 import androidx.annotation.MainThread
 import androidx.annotation.OptIn
 import androidx.annotation.WorkerThread
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -57,7 +58,7 @@ object Report {
     /** The report's first lines: the app, the TV and the settings that matter. */
     fun describeTv(ctx: Context, cams: List<Cam>): String {
         val app = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-        return "Peekwell ${app.versionName} (${app.longVersionCode}) · Android ${Build.VERSION.RELEASE} " +
+        return "Peekwell ${app.versionName} (${PackageInfoCompat.getLongVersionCode(app)}) · Android ${Build.VERSION.RELEASE} " +
             "(API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
             "${cams.size} camera(s) · motion alerts ${if (Cam.isAlertsOn(ctx)) "on" else "off"} · pop-up permission " +
             if (Settings.canDrawOverlays(ctx)) "granted" else "missing"
