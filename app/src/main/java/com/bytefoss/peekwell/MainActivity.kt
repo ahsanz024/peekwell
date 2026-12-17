@@ -50,7 +50,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -128,8 +130,9 @@ private fun Grid() {
     val playing = started.isAtLeast(Lifecycle.State.STARTED)
 
     var lastFocus by rememberSaveable { mutableIntStateOf(0) }
-    // A picture that gave up may mean its camera got a new address: discovery finds it under its stable ID and the
-    // grid reloads. At most every 5 minutes; the alert service does the same while alerts are on
+    // A picture that gave up may mean its camera got a new address: discovery looks for it under its stable ID, and
+    // the grid asks before using a new address. At most every 5 minutes; the alert service looks too while alerts
+    // are on
     val scope = rememberCoroutineScope()
     var lastDiscoveryAt by remember { mutableLongStateOf(0L) }
     fun findMovedCameras() {
@@ -137,11 +140,8 @@ private fun Grid() {
         if (lastDiscoveryAt != 0L && now - lastDiscoveryAt < 5 * 60_000L) return
         lastDiscoveryAt = now
         scope.launch {
-            val isMoved = withContext(Dispatchers.IO) { runCatching { Cam.updateFromDiscovery(ctx) }.getOrDefault(false) }
-            if (isMoved) {
-                cams = Cam.loadCameras(ctx)
-                MotionService.syncService(ctx, true)
-            }
+            val isOffered = withContext(Dispatchers.IO) { runCatching { Cam.updateFromDiscovery(ctx) }.getOrDefault(false) }
+            if (isOffered) cams = Cam.loadCameras(ctx)
         }
     }
     var isSettingsFocused by remember { mutableStateOf(false) }
@@ -194,6 +194,30 @@ private fun Grid() {
                 deleteIndex = null
             },
             onDismiss = { deleteIndex = null },
+        )
+    }
+    // A camera discovery found at a new address: the user says whether it's really theirs, since any device on the
+    // network can answer with a camera's ID, and the camera's login would go to it. Accepting checks again first
+    var isCheckingMove by remember { mutableStateOf(false) }
+    val movedIndex = cams.indexOfFirst { it.movedTo.isNotEmpty() }
+    if (movedIndex >= 0 && !isCheckingMove && deleteIndex == null && menuIndex == null && movingIndex == null) {
+        val moved = cams[movedIndex]
+        MoveDialog(
+            moved.name, moved.host.substringBefore(':'), moved.movedTo.substringBefore(':'),
+            onAccept = {
+                isCheckingMove = true
+                scope.launch {
+                    val isMoved = withContext(Dispatchers.IO) { runCatching { Cam.acceptMove(ctx, moved.deviceId) }.getOrDefault(false) }
+                    cams = Cam.loadCameras(ctx)
+                    if (isMoved) MotionService.syncService(ctx, true)
+                    isCheckingMove = false
+                }
+            },
+            onSetAside = { isDeclined ->
+                Cam.setAsideMove(ctx, moved.deviceId, isDeclined)
+                cams = Cam.loadCameras(ctx)
+                MotionService.syncService(ctx, false) // its notification stops asking
+            },
         )
     }
     // after a delete the tiles shift: focus goes back to the one now in that place
@@ -517,4 +541,38 @@ private fun BoxScope.TileActions(
             ) { Icon(painterResource(icon), label, Modifier.size(32.dp)) }
         }
     }
+}
+
+/**
+ * Asks whether a camera that stopped answering at oldIp is the device now answering with its ID at newIp. Use checks
+ * again and moves it; Not now (or Back) asks again on a later discovery; Not this camera stops offering newIp.
+ */
+@Composable
+private fun MoveDialog(name: String, oldIp: String, newIp: String, onAccept: () -> Unit, onSetAside: (isDeclined: Boolean) -> Unit) {
+    val laterFocus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = { onSetAside(false) },
+        title = { Text("Has $name moved to $newIp?") },
+        text = {
+            Text("$name isn't answering at $oldIp, and a device at $newIp says it's the same camera. Only use it if " +
+                    "your router lists this camera at $newIp: its login is sent there.")
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onAccept, modifier = Modifier.focusIndicator(CircleShape),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Use $newIp") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { onSetAside(true) }, modifier = Modifier.focusIndicator(CircleShape)) {
+                    Text("Not this camera")
+                }
+                FilledTonalButton(
+                    onClick = { onSetAside(false) }, modifier = Modifier.focusRequester(laterFocus).focusIndicator(CircleShape),
+                ) { Text("Not now") }
+            }
+        },
+    )
+    LaunchedEffect(Unit) { runCatching { laterFocus.requestFocus() } }
 }
