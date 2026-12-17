@@ -221,6 +221,10 @@ class Onvif @JvmOverloads constructor(
                     digestLogin = buildDigestLogin(challenge, URL(url).file.ifEmpty { "/" })
                     continue
                 }
+                if (code in 300..399) {
+                    // not followed, as a redirect could take the login to another host: say so, not an empty answer
+                    throw IOException("HTTP $code to ${connection.getHeaderField("Location").orEmpty()}, not followed")
+                }
                 val response = readText(if (code < 400) connection.inputStream else connection.errorStream)
                 if (code >= 400) {
                     val why = getTagText(response, "Text")
@@ -435,7 +439,12 @@ class Onvif @JvmOverloads constructor(
          */
         @JvmStatic
         fun pinHost(url: String, ip: String): String {
-            val parts = URL_PARTS.matchEntire(url.trim()) ?: return ""
+            val trimmed = url.trim()
+            // a login with an unencoded / or @ in it: the host is after its last @
+            val parts = URL_PARTS.matchEntire(trimmed)
+                ?: (if ("://" in trimmed && '@' in trimmed) URL_PARTS.matchEntire(
+                    trimmed.substringBefore("://") + "://" + trimmed.substringAfterLast('@')) else null)
+                ?: return ""
             return parts.groupValues[1] + ip + parts.groupValues[2] + parts.groupValues[3]
         }
 

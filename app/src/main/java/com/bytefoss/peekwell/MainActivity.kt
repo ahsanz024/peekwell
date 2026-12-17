@@ -50,7 +50,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -195,25 +197,27 @@ private fun Grid() {
         )
     }
     // A camera discovery found at a new address: the user says whether it's really theirs, since any device on the
-    // network can answer with a camera's ID, and the camera's login would go to it
+    // network can answer with a camera's ID, and the camera's login would go to it. Accepting checks again first
+    var isCheckingMove by remember { mutableStateOf(false) }
     val movedIndex = cams.indexOfFirst { it.movedTo.isNotEmpty() }
-    if (movedIndex >= 0 && deleteIndex == null && menuIndex == null && movingIndex == null) {
+    if (movedIndex >= 0 && !isCheckingMove && deleteIndex == null && menuIndex == null && movingIndex == null) {
         val moved = cams[movedIndex]
-        val newIp = moved.movedTo.substringBefore(':')
-        fun answer(isAccepted: Boolean) {
-            if (isAccepted) moved.moveTo(moved.movedTo) else moved.moveDeclined = moved.movedTo
-            moved.movedTo = ""
-            Cam.saveCameras(ctx, cams)
-            cams = Cam.loadCameras(ctx)
-            if (isAccepted) MotionService.syncService(ctx, true)
-        }
-        ConfirmDialog(
-            "Has ${moved.name} moved to $newIp?",
-            "${moved.name} isn't answering at ${moved.host.substringBefore(':')}, and a device at $newIp says it's the " +
-                    "same camera. Only use it if your router lists this camera at $newIp: its login is sent there.",
-            "Use $newIp",
-            onConfirm = { answer(true) },
-            onDismiss = { answer(false) },
+        MoveDialog(
+            moved.name, moved.host.substringBefore(':'), moved.movedTo.substringBefore(':'),
+            onAccept = {
+                isCheckingMove = true
+                scope.launch {
+                    val isMoved = withContext(Dispatchers.IO) { runCatching { Cam.acceptMove(ctx, moved.deviceId) }.getOrDefault(false) }
+                    cams = Cam.loadCameras(ctx)
+                    if (isMoved) MotionService.syncService(ctx, true)
+                    isCheckingMove = false
+                }
+            },
+            onSetAside = { isDeclined ->
+                Cam.setAsideMove(ctx, moved.deviceId, isDeclined)
+                cams = Cam.loadCameras(ctx)
+                MotionService.syncService(ctx, false) // its notification stops asking
+            },
         )
     }
     // after a delete the tiles shift: focus goes back to the one now in that place
@@ -537,4 +541,38 @@ private fun BoxScope.TileActions(
             ) { Icon(painterResource(icon), label, Modifier.size(32.dp)) }
         }
     }
+}
+
+/**
+ * Asks whether a camera that stopped answering at oldIp is the device now answering with its ID at newIp. Use checks
+ * again and moves it; Not now (or Back) asks again on a later discovery; Not this camera stops offering newIp.
+ */
+@Composable
+private fun MoveDialog(name: String, oldIp: String, newIp: String, onAccept: () -> Unit, onSetAside: (isDeclined: Boolean) -> Unit) {
+    val laterFocus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = { onSetAside(false) },
+        title = { Text("Has $name moved to $newIp?") },
+        text = {
+            Text("$name isn't answering at $oldIp, and a device at $newIp says it's the same camera. Only use it if " +
+                    "your router lists this camera at $newIp: its login is sent there.")
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onAccept, modifier = Modifier.focusIndicator(CircleShape),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Use $newIp") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { onSetAside(true) }, modifier = Modifier.focusIndicator(CircleShape)) {
+                    Text("Not this camera")
+                }
+                FilledTonalButton(
+                    onClick = { onSetAside(false) }, modifier = Modifier.focusRequester(laterFocus).focusIndicator(CircleShape),
+                ) { Text("Not now") }
+            }
+        },
+    )
+    LaunchedEffect(Unit) { runCatching { laterFocus.requestFocus() } }
 }

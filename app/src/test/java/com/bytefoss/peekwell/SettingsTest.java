@@ -189,6 +189,29 @@ public class SettingsTest {
         moved.moveDeclined = moved.movedTo;
         moved.movedTo = "";
         assertEquals(Collections.emptyList(), Cam.applyDiscovery(Collections.singletonList(moved), found));
+        assertEquals("", moved.movedTo);
+    }
+
+    @Test
+    public void anOfferThatNoLongerHoldsIsWithdrawn() {
+        Cam c = camAt("192.168.1.52", "urn:uuid:aaa");
+        c.movedTo = "192.168.1.99"; // offered on an earlier pass
+        // back at its saved address: the offer goes, and so does an address turned down
+        c.moveDeclined = "192.168.1.77";
+        Cam.applyDiscovery(Collections.singletonList(c), Collections.singletonList(
+                new kotlin.Triple<>("192.168.1.52", "C320WS", "urn:uuid:aaa")));
+        assertEquals("", c.movedTo);
+        assertEquals("", c.moveDeclined);
+        // nothing claims its ID any more: withdrawn
+        c.movedTo = "192.168.1.99";
+        Cam.applyDiscovery(Collections.singletonList(c), Collections.singletonList(
+                new kotlin.Triple<>("192.168.1.99", "Phone", "urn:uuid:other")));
+        assertEquals("", c.movedTo);
+        // another address claims it now: offered there instead
+        c.movedTo = "192.168.1.99";
+        assertEquals(Collections.singletonList(c), Cam.applyDiscovery(Collections.singletonList(c), Collections.singletonList(
+                new kotlin.Triple<>("192.168.1.98", "C320WS", "urn:uuid:aaa"))));
+        assertEquals("192.168.1.98", c.movedTo);
     }
 
     @Test
@@ -245,6 +268,9 @@ public class SettingsTest {
         assertEquals("http://10.0.0.5/x?y=1", Onvif.pinHost("http://1.2.3.4/x?y=1", "10.0.0.5"));
         assertEquals("", Onvif.pinHost("", "10.0.0.5"));
         assertEquals("", Onvif.pinHost("not a url", "10.0.0.5"));
+        // a login with an unencoded / in it
+        assertEquals("rtsp://10.0.0.5:554/Streaming/Channels/101",
+                Onvif.pinHost("rtsp://admin:pa/ss@192.168.1.9:554/Streaming/Channels/101", "10.0.0.5"));
     }
 
     @Test

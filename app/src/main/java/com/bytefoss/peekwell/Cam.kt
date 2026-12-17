@@ -143,31 +143,40 @@ class Cam {
         @JvmStatic
         fun setAlertSound(ctx: Context, mode: String) = getPrefs(ctx).edit().putString("sound_mode", mode).apply()
 
+        // Held while the camera list is read, changed and saved by discovery or a move answer, so neither saves a
+        // stale copy over the other's change
+        private val LOCK = Any()
+
         /**
          * One ONVIF discovery pass over the saved cameras: learns the stable ID of any camera answering at its address
-         * that hasn't one yet, and notes a new address for any that seems to have moved, for the user to accept (see
-         * applyDiscovery). Saves what changed; true when a camera has a new address to offer. Takes about 3 s: call it
-         * off the main thread.
+         * that hasn't one yet, and notes or withdraws a new address for any that seems to have moved, for the user to
+         * accept (see applyDiscovery). Saves what changed; true when a camera has a new address to offer. Takes about
+         * 3 s: call it off the main thread.
          */
         @JvmStatic
         fun updateFromDiscovery(ctx: Context): Boolean {
-            val cams = loadCameras(ctx)
-            if (cams.isEmpty()) return false
-            val idsBefore = cams.map { it.deviceId }
-            val offered = applyDiscovery(cams, Onvif.discoverCameras(3_000))
-            val learned = cams.indices.count { idsBefore[it].isEmpty() && cams[it].deviceId.isNotEmpty() }
-            if (learned > 0) Log.i("peekwell", "learned the stable ID of $learned camera(s)")
-            for (cam in offered) Log.i("peekwell", "${cam.name} may have moved to ${cam.movedTo}; asking before using it")
-            if (offered.isNotEmpty() || learned > 0) saveCameras(ctx, cams)
-            return offered.isNotEmpty()
+            if (loadCameras(ctx).isEmpty()) return false
+            val found = Onvif.discoverCameras(3_000)
+            // read again after the 3 s of discovery, so a change made meanwhile isn't saved over
+            synchronized(LOCK) {
+                val cams = loadCameras(ctx)
+                val before = cams.map { listOf(it.deviceId, it.movedTo, it.moveDeclined) }
+                val offered = applyDiscovery(cams, found)
+                val learned = cams.indices.count { before[it][0].isEmpty() && cams[it].deviceId.isNotEmpty() }
+                if (learned > 0) Log.i("peekwell", "learned the stable ID of $learned camera(s)")
+                for (cam in offered) Log.i("peekwell", "${cam.name} may have moved to ${cam.movedTo}; asking before using it")
+                if (cams.map { listOf(it.deviceId, it.movedTo, it.moveDeclined) } != before) saveCameras(ctx, cams)
+                return offered.isNotEmpty()
+            }
         }
 
         /**
          * What one discovery pass (address, model, ID) changes in cams, in place: learns missing IDs, and sets movedTo
          * on a camera that seems to have moved. It never moves one: the ID isn't secret, and any device on the network
          * can answer with it, so the user accepts each move. A camera is only offered a new address when nothing
-         * answers at its saved one, exactly one address answers with its ID, and that address is on a local network.
-         * Returns the cameras with a new address to offer.
+         * answers at its saved one, exactly one address answers with its ID, and that address is on a local network;
+         * an offer that no longer holds is withdrawn. One answering at its saved address again also forgets the
+         * address the user turned down. Returns the cameras with a new address to offer.
          */
         @JvmStatic
         fun applyDiscovery(cams: List<Cam>, found: List<Triple<String, String, String>>): List<Cam> {
@@ -178,14 +187,62 @@ class Cam {
                     cam.deviceId = found.firstOrNull { it.first.substringBefore(':') == ip }?.third.orEmpty()
                     continue
                 }
-                if (found.any { it.first.substringBefore(':') == ip }) continue // still answering where it was saved
-                val address = found.filter { it.third == cam.deviceId }.map { it.first }.distinct().singleOrNull() ?: continue
-                if (!isLocalAddress(address.substringBefore(':'))) continue
-                if (address == cam.movedTo || address == cam.moveDeclined) continue
+                if (found.any { it.first.substringBefore(':') == ip }) { // still, or again, where it was saved
+                    cam.movedTo = ""
+                    cam.moveDeclined = ""
+                    continue
+                }
+                val address = found.filter { it.third == cam.deviceId }.map { it.first }.distinct().singleOrNull()
+                if (address == null || !isLocalAddress(address.substringBefore(':')) || address == cam.moveDeclined) {
+                    cam.movedTo = ""
+                    continue
+                }
+                if (address == cam.movedTo) continue
                 cam.movedTo = address
                 offered += cam
             }
             return offered
+        }
+
+        /**
+         * The user accepted the new address offered for the camera with this ID: discovery runs again first, and it
+         * moves only if the same address is still the one to offer. True when it moved. Takes about 3 s: call it off
+         * the main thread.
+         */
+        @JvmStatic
+        fun acceptMove(ctx: Context, deviceId: String): Boolean {
+            val found = Onvif.discoverCameras(3_000)
+            synchronized(LOCK) {
+                val cams = loadCameras(ctx)
+                val cam = cams.firstOrNull { it.deviceId == deviceId && it.movedTo.isNotEmpty() } ?: return false
+                val offeredTo = cam.movedTo
+                applyDiscovery(cams, found)
+                val isMoved = cam.movedTo == offeredTo
+                if (isMoved) {
+                    cam.moveTo(offeredTo)
+                    cam.movedTo = ""
+                    Log.i("peekwell", "${cam.name} moved to $offeredTo")
+                } else {
+                    Log.i("peekwell", "${cam.name}: $offeredTo no longer looks like its new address; not moved")
+                }
+                saveCameras(ctx, cams)
+                return isMoved
+            }
+        }
+
+        /**
+         * The user put off (asked again on a later discovery) or turned down (not offered again until the camera
+         * answers at its saved address) the new address offered for the camera with this ID.
+         */
+        @JvmStatic
+        fun setAsideMove(ctx: Context, deviceId: String, isDeclined: Boolean) {
+            synchronized(LOCK) {
+                val cams = loadCameras(ctx)
+                val cam = cams.firstOrNull { it.deviceId == deviceId && it.movedTo.isNotEmpty() } ?: return
+                if (isDeclined) cam.moveDeclined = cam.movedTo
+                cam.movedTo = ""
+                saveCameras(ctx, cams)
+            }
         }
 
         /** Whether an IPv4 address is a home or local network one (10/8, 172.16/12, 192.168/16, 169.254/16). */
