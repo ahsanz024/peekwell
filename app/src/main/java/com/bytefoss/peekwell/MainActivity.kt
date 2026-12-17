@@ -128,8 +128,9 @@ private fun Grid() {
     val playing = started.isAtLeast(Lifecycle.State.STARTED)
 
     var lastFocus by rememberSaveable { mutableIntStateOf(0) }
-    // A picture that gave up may mean its camera got a new address: discovery finds it under its stable ID and the
-    // grid reloads. At most every 5 minutes; the alert service does the same while alerts are on
+    // A picture that gave up may mean its camera got a new address: discovery looks for it under its stable ID, and
+    // the grid asks before using a new address. At most every 5 minutes; the alert service looks too while alerts
+    // are on
     val scope = rememberCoroutineScope()
     var lastDiscoveryAt by remember { mutableLongStateOf(0L) }
     fun findMovedCameras() {
@@ -137,11 +138,8 @@ private fun Grid() {
         if (lastDiscoveryAt != 0L && now - lastDiscoveryAt < 5 * 60_000L) return
         lastDiscoveryAt = now
         scope.launch {
-            val isMoved = withContext(Dispatchers.IO) { runCatching { Cam.updateFromDiscovery(ctx) }.getOrDefault(false) }
-            if (isMoved) {
-                cams = Cam.loadCameras(ctx)
-                MotionService.syncService(ctx, true)
-            }
+            val isOffered = withContext(Dispatchers.IO) { runCatching { Cam.updateFromDiscovery(ctx) }.getOrDefault(false) }
+            if (isOffered) cams = Cam.loadCameras(ctx)
         }
     }
     var isSettingsFocused by remember { mutableStateOf(false) }
@@ -194,6 +192,28 @@ private fun Grid() {
                 deleteIndex = null
             },
             onDismiss = { deleteIndex = null },
+        )
+    }
+    // A camera discovery found at a new address: the user says whether it's really theirs, since any device on the
+    // network can answer with a camera's ID, and the camera's login would go to it
+    val movedIndex = cams.indexOfFirst { it.movedTo.isNotEmpty() }
+    if (movedIndex >= 0 && deleteIndex == null && menuIndex == null && movingIndex == null) {
+        val moved = cams[movedIndex]
+        val newIp = moved.movedTo.substringBefore(':')
+        fun answer(isAccepted: Boolean) {
+            if (isAccepted) moved.moveTo(moved.movedTo) else moved.moveDeclined = moved.movedTo
+            moved.movedTo = ""
+            Cam.saveCameras(ctx, cams)
+            cams = Cam.loadCameras(ctx)
+            if (isAccepted) MotionService.syncService(ctx, true)
+        }
+        ConfirmDialog(
+            "Has ${moved.name} moved to $newIp?",
+            "${moved.name} isn't answering at ${moved.host.substringBefore(':')}, and a device at $newIp says it's the " +
+                    "same camera. Only use it if your router lists this camera at $newIp: its login is sent there.",
+            "Use $newIp",
+            onConfirm = { answer(true) },
+            onDismiss = { answer(false) },
         )
     }
     // after a delete the tiles shift: focus goes back to the one now in that place

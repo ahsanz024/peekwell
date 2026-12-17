@@ -92,17 +92,17 @@ class MotionService : Service() {
     }
 
     /**
-     * A camera stopped answering for a while: its router may have given it a new address. Discovery finds it under its
-     * stable ID; when one moved, the watchers restart with the new addresses. At most every 5 minutes.
+     * A camera stopped answering for a while: its router may have given it a new address. Discovery looks for it under
+     * its stable ID and notes any new address, which the grid offers the next time it's opened; the watchers restart
+     * once the user accepts it. At most every 5 minutes.
      */
     private fun findMovedCameras() {
         val now = SystemClock.elapsedRealtime()
         if (lastDiscoveryAt != 0L && now - lastDiscoveryAt < 5 * 60_000L) return
         lastDiscoveryAt = now
         Thread({
-            val isMoved = runCatching { Cam.updateFromDiscovery(this) }.getOrDefault(false)
-            Log.i(TAG, if (isMoved) "a camera moved to a new address; watching it there" else "no camera found at a new address")
-            if (isMoved) main.post { syncService(this, true) }
+            val isOffered = runCatching { Cam.updateFromDiscovery(this) }.getOrDefault(false)
+            Log.i(TAG, if (isOffered) "a camera may be at a new address; the grid will ask" else "no camera found at a new address")
         }, "discovery").start()
     }
 
