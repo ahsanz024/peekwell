@@ -4,6 +4,7 @@ package com.bytefoss.peekwell
 
 import android.os.Bundle
 import android.os.SystemClock
+import java.util.Locale
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -102,12 +103,16 @@ private fun Player(cams: List<Cam>, start: Int) {
         delay(3000)
         label.animateTo(0f, tween(500))
     }
+    // a picture that gave up offers Try again, focused so OK presses it; once it's gone, focus returns here so
+    // Left/Right keep switching camera. There's nothing to zoom meanwhile
+    var isVideoFailed by remember(index) { mutableStateOf(false) }
     // Zoom: how much larger than the whole picture (1 to MAX_ZOOM), and where it looks, from -1 (the left or top
     // edge) to 1 (the right or bottom edge) of what can be moved to. Each camera opens showing it all
     var zoom by remember(index) { mutableFloatStateOf(1f) }
     var pan by remember(index) { mutableStateOf(Offset.Zero) }
     val isZoomed = zoom > 1.01f
     fun zoomTo(newZoom: Float) {
+        if (isVideoFailed && newZoom > 1f) return
         val before = zoom
         zoom = newZoom.coerceIn(1f, MAX_ZOOM)
         if (kotlin.math.abs(zoom - before) > 0.01f) labelRequest++ // the label says how far it's zoomed
@@ -118,6 +123,9 @@ private fun Player(cams: List<Cam>, start: Int) {
     fun panBy(dx: Float, dy: Float) {
         pan = Offset((pan.x + dx).coerceIn(-1f, 1f), (pan.y + dy).coerceIn(-1f, 1f))
     }
+    LaunchedEffect(isVideoFailed) { if (isVideoFailed) zoomTo(1f) }
+    // ▲ held down: it zoomed in on its first press, and its repeats until it's let go mustn't pan
+    val isZoomKeyHeld = remember { BooleanArray(1) }
     // Back while zoomed in shows the whole picture again, rather than leaving
     BackHandler(enabled = isZoomed) { zoomTo(1f) }
     val isTv = isTv()
@@ -127,6 +135,10 @@ private fun Player(cams: List<Cam>, start: Int) {
             .onKeyEvent { keyEvent ->
                 val isDown = keyEvent.type == KeyEventType.KeyDown
                 val isOk = keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter
+                if (keyEvent.key == Key.DirectionUp && isZoomKeyHeld[0]) {
+                    if (keyEvent.type == KeyEventType.KeyUp) isZoomKeyHeld[0] = false
+                    return@onKeyEvent true
+                }
                 if (isZoomed) {
                     // zoomed in: the arrows move round the picture, a quarter of the way at a time, and OK zooms in
                     val panStep = 0.25f
@@ -137,8 +149,11 @@ private fun Player(cams: List<Cam>, start: Int) {
                         keyEvent.key == Key.DirectionUp -> { if (isDown) panBy(0f, -panStep); return@onKeyEvent true }
                         keyEvent.key == Key.DirectionDown -> { if (isDown) panBy(0f, panStep); return@onKeyEvent true }
                     }
-                } else if (keyEvent.key == Key.DirectionUp) {
-                    if (isDown) zoomTo(nextZoom(zoom))
+                } else if (keyEvent.key == Key.DirectionUp && !isVideoFailed) {
+                    if (isDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                        zoomTo(nextZoom(zoom))
+                        isZoomKeyHeld[0] = true
+                    }
                     return@onKeyEvent true
                 }
                 val pausedAfterKey = when (keyEvent.key) {
@@ -179,7 +194,14 @@ private fun Player(cams: List<Cam>, start: Int) {
                         if (zoom > 1.01f) zoomTo(1f)
                         else {
                             zoomTo(DOUBLE_TAP_ZOOM)
-                            pan = Offset(((at.x / size.width) * 2f - 1f).coerceIn(-1f, 1f), ((at.y / size.height) * 2f - 1f).coerceIn(-1f, 1f))
+                            // where it was tapped, from the middle of the picture, which is centred on the screen, in
+                            // halves of the picture: that spot stays under the finger as it zooms
+                            val halfWidth = pictureSize[0].coerceAtLeast(1f) / 2f
+                            val halfHeight = pictureSize[1].coerceAtLeast(1f) / 2f
+                            if (zoom > 1.01f) pan = Offset(
+                                ((at.x - size.width / 2f) / halfWidth).coerceIn(-1f, 1f),
+                                ((at.y - size.height / 2f) / halfHeight).coerceIn(-1f, 1f),
+                            )
                         }
                     },
                 )
@@ -187,9 +209,6 @@ private fun Player(cams: List<Cam>, start: Int) {
     ) {
         if (started.isAtLeast(Lifecycle.State.STARTED)) {
             val t0 = remember(index) { SystemClock.elapsedRealtime() }
-            // a picture that gave up offers Try again, focused so OK presses it; once it's gone, focus returns here
-            // so Left/Right keep switching camera
-            var isVideoFailed by remember(index) { mutableStateOf(false) }
             var retryRequest by remember(index) { mutableIntStateOf(0) }
             val retryFocus = remember { FocusRequester() }
             LaunchedEffect(isVideoFailed) { if (!isVideoFailed) runCatching { focus.requestFocus() } }
@@ -217,7 +236,8 @@ private fun Player(cams: List<Cam>, start: Int) {
             )
         }
         val name = if (cams.size > 1 && isTv) "‹  ${cam.name}  ·  ${index + 1} of ${cams.size}  ›" else cam.name
-        val zoomText = if (isZoomed) "  ·  " + "%.1f".format(zoom).removeSuffix(".0") + "×" else ""
+        // 1.5×, 2×: written the same in every language here, as the step labels are
+        val zoomText = if (isZoomed) "  ·  " + String.format(Locale.ROOT, "%.1f", zoom).removeSuffix(".0") + "×" else ""
         // inside the TV's safe area; clear of a phone's status and navigation bars
         val edge = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
         StatusLabel(
@@ -232,15 +252,15 @@ private fun Player(cams: List<Cam>, start: Int) {
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             when {
-                !isTv -> KeyHint(if (isZoomed) "Double-tap" else "Pinch", if (isZoomed) "Whole picture" else "Zoom")
-                isZoomed -> {
+                !isTv -> if (!isVideoFailed) KeyHint(if (isZoomed) "Double-tap" else "Pinch", if (isZoomed) "Whole picture" else "Zoom")
+                isZoomed && !isVideoFailed -> {
                     KeyHint("◀ ▶ ▲ ▼", "Look around")
                     if (zoom < MAX_ZOOM) KeyHint("OK", "Zoom in")
                     KeyHint("Back", "Whole picture")
                 }
                 else -> {
                     KeyHint("OK", if (isPaused) "Play" else "Pause")
-                    KeyHint("▲", "Zoom")
+                    if (!isVideoFailed) KeyHint("▲", "Zoom")
                     if (cams.size > 1) KeyHint("◀ ▶", "Switch camera")
                     KeyHint("Back", "Cameras")
                 }

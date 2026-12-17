@@ -164,10 +164,20 @@ fun isCompactWidth(): Boolean = LocalConfiguration.current.screenWidthDp < 600
  * doesn't have.
  */
 @Composable
-fun Modifier.pagePadding(horizontal: Dp, vertical: Dp): Modifier {
+fun Modifier.pagePadding(horizontal: Dp, vertical: Dp): Modifier = pageInsets().pageMargins(horizontal, vertical)
+
+/**
+ * Keeps a page clear of the status and navigation bars and the keyboard. On a scrolling page it goes before
+ * verticalScroll, and pageMargins after it, so what scrolls stops at the bars instead of passing under them.
+ */
+@Composable
+fun Modifier.pageInsets(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing)
+
+/** A page's own margins, inside pageInsets: as given on a TV or a wide screen, phone-sized on a narrow one. */
+@Composable
+fun Modifier.pageMargins(horizontal: Dp, vertical: Dp): Modifier {
     val isCompact = isCompactWidth()
-    return windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(horizontal = if (isCompact) 16.dp else horizontal, vertical = if (isCompact) 16.dp else vertical)
+    return padding(horizontal = if (isCompact) 16.dp else horizontal, vertical = if (isCompact) 16.dp else vertical)
 }
 
 /**
@@ -273,7 +283,9 @@ fun LiveVideo(
         Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
             AndroidView(
                 factory = { context ->
-                    val videoView = if (surface) SurfaceView(context) else TextureView(context)
+                    // a TextureView is opaque: video has no see-through parts, and the TV then needn't blend every frame
+                    // with what's under it (its fade-in is the layer's alpha, not the view's)
+                    val videoView = if (surface) SurfaceView(context) else TextureView(context).apply { isOpaque = true }
                     val live = Live(context, cam, hd, videoView, muted)
                     shownLive = live
                     live.onStreamLost = { error ->

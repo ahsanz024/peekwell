@@ -171,7 +171,7 @@ class SettingsActivity : ComponentActivity() {
                 var status by remember { mutableStateOf("") }
                 Column(
                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
-                        .verticalScroll(rememberScrollState()).pagePadding(horizontal = 96.dp, vertical = 40.dp),
+                        .pageInsets().verticalScroll(rememberScrollState()).pageMargins(horizontal = 96.dp, vertical = 40.dp),
                 ) {
                     // The version sits beside the title: a plain text at the bottom can't be focused, so the remote
                     // could never scroll down to it
@@ -506,8 +506,8 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
 
     // the page on a container tone: Material colours segmented rows with surface, so they stand out from it
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).verticalScroll(rememberScrollState())
-            .pagePadding(horizontal = 96.dp, vertical = 40.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).pageInsets()
+            .verticalScroll(rememberScrollState()).pageMargins(horizontal = 96.dp, vertical = 40.dp),
     ) {
         Text("Edit camera", style = MaterialTheme.typography.headlineLargeEmphasized, color = MaterialTheme.colorScheme.onSurface)
         Hint(LOGIN_HINT)
@@ -729,8 +729,8 @@ private fun AddCamera(activity: ComponentActivity, cams: MutableList<Cam>) {
 
     // a step fits on one TV screen: each has its one main action in view without scrolling
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).verticalScroll(scroll)
-            .pagePadding(horizontal = 96.dp, vertical = 32.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).pageInsets().verticalScroll(scroll)
+            .pageMargins(horizontal = 96.dp, vertical = 32.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
