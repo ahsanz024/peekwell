@@ -94,7 +94,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 
-/** Every camera live in a two-column grid, plus an Add tile. OK opens a camera full screen, holding OK edits it. */
+/**
+ * Every camera live in a grid, two columns on a TV and one on a phone held upright, plus an Add tile. OK (or a tap)
+ * opens a camera full screen; holding it shows the camera's actions.
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -172,6 +175,8 @@ private fun Grid() {
         movingIndex = null
     }
     BackHandler(enabled = movingIndex != null) { finishMove(isKept = false) }
+    val isTv = isTv()
+    val columns = if (isCompactWidth()) 1 else 2
     LaunchedEffect(movingIndex, cams) {
         val moving = movingIndex ?: return@LaunchedEffect
         runCatching { focus[moving].requestFocus() }
@@ -183,6 +188,8 @@ private fun Grid() {
         menuIndex = null
         runCatching { focus[i].requestFocus() } // back to the tile, rather than lost with the buttons
     }
+    // a phone's back gesture, when the actions' buttons don't have focus to take it as a key
+    BackHandler(enabled = menuIndex != null) { closeActions() }
     deleteIndex?.let { i ->
         ConfirmDialog(
             "Delete ${cams[i].name}?", "Its live view, alerts and login are removed from this TV", "Delete",
@@ -223,8 +230,8 @@ private fun Grid() {
     // after a delete the tiles shift: focus goes back to the one now in that place
     LaunchedEffect(cams.size) { runCatching { focus[minOf(lastFocus, focus.size - 1)].requestFocus() } }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 80.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pagePadding(horizontal = 80.dp, vertical = 0.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = if (isCompactWidth()) 8.dp else 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.logo), "Peekwell", Modifier.height(44.dp))
             Spacer(Modifier.weight(1f))
             // the settings for every camera; Up from the top row of tiles reaches it
@@ -278,25 +285,26 @@ private fun Grid() {
                 }
             }
         } else {
+            val spacing = if (columns == 1) 16.dp else 32.dp
             LazyVerticalGrid(
-                GridCells.Fixed(2),
+                GridCells.Fixed(columns),
                 Modifier.weight(1f).onPreviewKeyEvent { keyEvent ->
                     val moving = movingIndex ?: return@onPreviewKeyEvent false
                     val isDown = keyEvent.type == KeyEventType.KeyDown
                     when (keyEvent.key) {
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!isDown) finishMove(isKept = true)
-                        Key.DirectionLeft -> if (isDown && moving % 2 == 1) moveCamera(moving - 1)
-                        Key.DirectionRight -> if (isDown && moving % 2 == 0) moveCamera(moving + 1)
-                        Key.DirectionUp -> if (isDown) moveCamera(moving - 2)
-                        Key.DirectionDown -> if (isDown) moveCamera(moving + 2)
+                        Key.DirectionLeft -> if (isDown && moving % columns > 0) moveCamera(moving - 1)
+                        Key.DirectionRight -> if (isDown && moving % columns < columns - 1) moveCamera(moving + 1)
+                        Key.DirectionUp -> if (isDown) moveCamera(moving - columns)
+                        Key.DirectionDown -> if (isDown) moveCamera(moving + columns)
                         else -> return@onPreviewKeyEvent false
                     }
                     true
                 },
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
-                verticalArrangement = Arrangement.spacedBy(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalArrangement = Arrangement.spacedBy(spacing),
                 // room for the focused tile to grow and for its ring: the grid clips what's drawn above and below it
-                contentPadding = PaddingValues(bottom = 48.dp, top = 24.dp),
+                contentPadding = if (columns == 1) PaddingValues(bottom = 16.dp, top = 12.dp) else PaddingValues(bottom = 48.dp, top = 24.dp),
             ) {
                 itemsIndexed(cams, key = { _, c -> System.identityHashCode(c) }) { i, cam ->
                     // the tile to focus claims it once it's laid out: on opening, and on coming back from a camera
@@ -313,8 +321,17 @@ private fun Grid() {
                             .focusRequester(focus[i]).focusProperties { canFocus = busyIndex == null || busyIndex == i }
                             .onFocusChanged { if (it.hasFocus) lastFocus = i },
                         onClick = {
-                            if (isVideoFailed) retryRequest++
-                            else ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("i", i))
+                            val moving = movingIndex
+                            when {
+                                menuIndex != null -> closeActions() // a tap off the open actions closes them
+                                // moving by touch: a tap puts the moving camera in the tapped one's place
+                                moving != null -> {
+                                    moveCamera(i)
+                                    finishMove(isKept = true)
+                                }
+                                isVideoFailed -> retryRequest++
+                                else -> ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("i", i))
+                            }
                         },
                         onLongClick = { menuIndex = i },
                         isLifted = movingIndex == i, isDimmed = busyIndex != null && busyIndex != i,
@@ -374,7 +391,7 @@ private fun Grid() {
                         ) {
                             Box(Modifier.fillMaxSize()) {
                                 TileActions(
-                                    isShown = menuIndex == i, onFocusAction = { focusedAction = it }, onClose = ::closeActions,
+                                    isShown = menuIndex == i, isSmall = columns == 1 && !isTv, onFocusAction = { focusedAction = it }, onClose = ::closeActions,
                                     onMove = {
                                         menuIndex = null
                                         orderBeforeMove = cams.toList()
@@ -407,7 +424,12 @@ private fun Grid() {
                         Modifier.animateItem(placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec())
                             .focusRequester(focus[cams.size]).focusProperties { canFocus = !isBusy }
                             .onFocusChanged { if (it.hasFocus) lastFocus = cams.size },
-                        onClick = { ctx.startActivity(Intent(ctx, SetupActivity::class.java)) }, isOutlined = true,
+                        onClick = {
+                            when {
+                                menuIndex != null -> closeActions()
+                                movingIndex == null -> ctx.startActivity(Intent(ctx, SetupActivity::class.java))
+                            }
+                        }, isOutlined = true,
                         isDimmed = isBusy,
                     ) {
                         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
@@ -422,8 +444,10 @@ private fun Grid() {
                 }
             }
         }
-        // What the remote's buttons do on the focused item, as TV apps show it: at the bottom, off the picture
+        // What the remote's buttons do on the focused item, as TV apps show it: at the bottom, off the picture. A phone
+        // has no remote: only what a move needs, said for a finger
         val keyHints = when {
+            !isTv -> if (movingIndex != null) listOf("Tap" to "Where it goes", "Back" to "Cancel") else emptyList()
             movingIndex != null -> listOf("◀ ▶ ▲ ▼" to "Move", "OK" to "Done", "Back" to "Cancel")
             menuIndex != null -> listOf("◀ ▶" to "Choose", "OK" to focusedAction, "Back" to "Close")
             isSettingsFocused -> listOf("OK" to "Open settings")
@@ -432,7 +456,7 @@ private fun Grid() {
         }
         val motion = MaterialTheme.motionScheme
         AnimatedContent(
-            keyHints, Modifier.padding(top = 8.dp, bottom = 27.dp), // 27 dp: inside the TV's safe area
+            keyHints, Modifier.padding(top = if (keyHints.isEmpty()) 0.dp else 8.dp, bottom = if (isTv) 27.dp else 0.dp), // 27 dp: inside the TV's safe area
             transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
         ) { hints ->
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -456,10 +480,12 @@ private fun Tile(
 ) {
     val shape = MaterialTheme.shapes.extraLarge
     var isFocused by remember { mutableStateOf(false) }
+    // a phone's tiles span the screen and are tapped, not focused: only the one being moved grows, a little
+    val isTv = isTv()
     val scale by animateFloatAsState(
         when {
-            isLifted -> 1.1f
-            isFocused -> 1.05f
+            isLifted -> if (isTv) 1.1f else 1.03f
+            isFocused && isTv -> 1.05f
             else -> 1f
         },
         MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -467,7 +493,7 @@ private fun Tile(
     val alpha by animateFloatAsState(if (isDimmed) 0.4f else 1f, MaterialTheme.motionScheme.defaultEffectsSpec())
     val cardModifier = modifier.onFocusChanged { isFocused = it.hasFocus }
         .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
-        .focusIndicator(shape).fillMaxWidth().aspectRatio(16f / 9f).clip(shape)
+        .then(if (isTv) Modifier.focusIndicator(shape) else Modifier).fillMaxWidth().aspectRatio(16f / 9f).clip(shape)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     // an action reads as an outline, not as another picture
     if (isOutlined) OutlinedCard(cardModifier, shape = shape) { Box(Modifier.fillMaxSize(), content = content) }
@@ -481,7 +507,7 @@ private fun Tile(
  */
 @Composable
 private fun BoxScope.TileActions(
-    isShown: Boolean, onFocusAction: (String) -> Unit, onClose: () -> Unit, onMove: () -> Unit, onEdit: () -> Unit, isPaused: Boolean,
+    isShown: Boolean, isSmall: Boolean, onFocusAction: (String) -> Unit, onClose: () -> Unit, onMove: () -> Unit, onEdit: () -> Unit, isPaused: Boolean,
     onPause: () -> Unit, onDelete: () -> Unit,
 ) {
     var isOkPressedHere by remember { mutableStateOf(false) }
@@ -510,7 +536,7 @@ private fun BoxScope.TileActions(
             if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) isOkPressedHere = true
             !isOkPressedHere
         },
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isSmall) 12.dp else 16.dp),
     ) {
         actions.forEachIndexed { k, (label, icon, onClick) ->
             val isDelete = label == "Delete"
@@ -523,7 +549,7 @@ private fun BoxScope.TileActions(
             }
             FilledTonalIconButton(
                 onClick = onClick,
-                modifier = (if (k == 0) Modifier.focusRequester(firstFocus) else Modifier).size(72.dp)
+                modifier = (if (k == 0) Modifier.focusRequester(firstFocus) else Modifier).size(if (isSmall) 56.dp else 72.dp)
                     .graphicsLayer {
                         scaleX = 0.6f + 0.4f * appearProgress.value
                         scaleY = scaleX
@@ -538,7 +564,7 @@ private fun BoxScope.TileActions(
                     .onFocusChanged { if (it.isFocused) onFocusAction(label) }.focusIndicator(CircleShape),
                 colors = if (isDelete) IconButtonDefaults.filledTonalIconButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 else IconButtonDefaults.filledTonalIconButtonColors(),
-            ) { Icon(painterResource(icon), label, Modifier.size(32.dp)) }
+            ) { Icon(painterResource(icon), label, Modifier.size(if (isSmall) 26.dp else 32.dp)) }
         }
     }
 }
