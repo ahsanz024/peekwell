@@ -224,4 +224,40 @@ public class OnvifTest {
                 + "<tds:Scopes><tt:ScopeItem>onvif://www.onvif.org/hardware/C320WS</tt:ScopeItem></tds:Scopes>";
         assertEquals(java.util.Arrays.asList("S", "T"), Onvif.listOnvifProfiles(scopes));
     }
+
+    private static String videoProfile(String token, String encoding, int width, int height) {
+        return "<trt:Profiles token=\"" + token + "\" fixed=\"true\"><tt:Name>" + token + "</tt:Name>"
+                + "<tt:VideoEncoderConfiguration token=\"enc_" + token + "\"><tt:Encoding>" + encoding + "</tt:Encoding>"
+                + "<tt:Resolution><tt:Width>" + width + "</tt:Width><tt:Height>" + height + "</tt:Height></tt:Resolution>"
+                + "</tt:VideoEncoderConfiguration></trt:Profiles>";
+    }
+
+    @Test
+    public void aJpegProfileIsNeverTheStreamWhenThereIsH264() {
+        // a Tapo C510W: its smallest profile is JPEG, which never shows a picture
+        String profiles = videoProfile("main", "H264", 2304, 1296) + videoProfile("minor", "H264", 1280, 720)
+                + videoProfile("jpeg", "JPEG", 640, 360);
+        kotlin.Pair<String, String> chosen = Onvif.chooseStreamProfiles(profiles);
+        assertEquals("main", chosen.getFirst());
+        assertEquals("minor", chosen.getSecond());
+    }
+
+    @Test
+    public void h265CountsAsPlayable() {
+        String profiles = videoProfile("main", "H265", 2560, 1440) + videoProfile("sub", "H265", 640, 360)
+                + videoProfile("jpeg", "JPEG", 320, 180);
+        assertEquals("sub", Onvif.chooseStreamProfiles(profiles).getSecond());
+    }
+
+    @Test
+    public void onlyJpegStillGivesAStream() {
+        String profiles = videoProfile("big", "JPEG", 1280, 720) + videoProfile("small", "JPEG", 640, 360);
+        assertEquals("big", Onvif.chooseStreamProfiles(profiles).getFirst());
+        assertEquals("small", Onvif.chooseStreamProfiles(profiles).getSecond());
+    }
+
+    @Test
+    public void noVideoProfilesGiveNothing() {
+        assertNull(Onvif.chooseStreamProfiles("<trt:Profiles token=\"audio\" fixed=\"true\"><tt:Name>audio</tt:Name></trt:Profiles>"));
+    }
 }

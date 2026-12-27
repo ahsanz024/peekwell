@@ -102,14 +102,9 @@ class Onvif @JvmOverloads constructor(
         val mediaUrl = pinHost(getTagText(capabilities.substringAfter("Media>", ""), "XAddr"), ip).ifEmpty { service }
         val profilesResponse = postSoap(mediaUrl, "<GetProfiles xmlns=\"$MEDIA\"/>",
             null, auth = true, pull = false, timeoutMs = 10_000)
-        // (token, width) of every profile that has video
-        val videoProfiles = PROFILE.findAll(profilesResponse).mapNotNull { profile ->
-            val width = getTagText(profile.groupValues[2], "Width").toIntOrNull() ?: return@mapNotNull null
-            profile.groupValues[1] to width
-        }.toList()
-        if (videoProfiles.isEmpty()) throw IOException("the camera has no video profiles")
-        cam.streamUrlHd = pinHost(getStreamUri(mediaUrl, videoProfiles.maxBy { it.second }.first), ip)
-        cam.streamUrlSd = pinHost(getStreamUri(mediaUrl, videoProfiles.minBy { it.second }.first), ip)
+        val (hdToken, sdToken) = chooseStreamProfiles(profilesResponse) ?: throw IOException("the camera has no video profiles")
+        cam.streamUrlHd = pinHost(getStreamUri(mediaUrl, hdToken), ip)
+        cam.streamUrlSd = pinHost(getStreamUri(mediaUrl, sdToken), ip)
         cam.eventsUrl = eventsUrl
         return PROFILE.findAll(profilesResponse).mapNotNull { profile ->
             val encoder = profile.groupValues[2].substringAfter("VideoEncoderConfiguration", "")
@@ -351,6 +346,27 @@ class Onvif @JvmOverloads constructor(
             if ("IsTPSmartEvent" in flags) labels += "Vehicle"
             return labels.sortedBy(::rankLabel)
         }
+
+        /**
+         * From a GetProfiles answer, the tokens of the profiles to stream: the largest (HD) and the smallest. Only
+         * H.264 and H.265 count when the camera has any, since the player can't play the others over RTSP: a Tapo
+         * C510W's smallest profile is JPEG 640x360, whose stream never shows a picture, while its H.264 1280x720 one
+         * plays. Null when no profile has video.
+         */
+        @JvmStatic
+        fun chooseStreamProfiles(profilesXml: String): Pair<String, String>? {
+            // (token, width, encoding) of every profile that has video
+            val videoProfiles = PROFILE.findAll(profilesXml).mapNotNull { profile ->
+                val width = getTagText(profile.groupValues[2], "Width").toIntOrNull() ?: return@mapNotNull null
+                val encoder = profile.groupValues[2].substringAfter("VideoEncoderConfiguration", "")
+                Triple(profile.groupValues[1], width, getTagText(encoder, "Encoding").uppercase())
+            }.toList()
+            val playable = videoProfiles.filter { it.third in PLAYABLE_ENCODINGS }.ifEmpty { videoProfiles }
+            if (playable.isEmpty()) return null
+            return playable.maxBy { it.second }.first to playable.minBy { it.second }.first
+        }
+
+        private val PLAYABLE_ENCODINGS = setOf("H264", "H265", "HEVC")
 
         /** The label of the most important detector that reported true (see listDetectedLabels()); null when none did. */
         @JvmStatic
