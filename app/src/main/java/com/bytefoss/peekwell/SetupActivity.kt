@@ -235,6 +235,7 @@ class SettingsActivity : ComponentActivity() {
                                 ) { Text(title) }
                             }
                         }
+                        UpdateSettings(this@SettingsActivity)
                         Heading("Help")
                         var isSourceShown by remember { mutableStateOf(false) }
                         SegmentedGroup {
@@ -1223,6 +1224,61 @@ private fun Modifier.repeatOnHold(onStep: () -> Unit): Modifier = composed {
                 true // the hold did the stepping: no extra click on letting go
             }
             else -> false
+        }
+    }
+}
+
+/**
+ * Updates: a check of GitHub for a new version (twice a day by itself, or now on OK), and once there is one, OK
+ * downloads and installs it. See Updater.
+ */
+@Composable
+private fun UpdateSettings(ctx: Context) {
+    Heading("Updates")
+    val status by Updater.status(ctx)
+    val scope = rememberCoroutineScope()
+    val current = remember { Updater.currentVersion(ctx) }
+    val release = when (val s = status) {
+        is Updater.Status.Available -> s.release
+        is Updater.Status.Failed -> s.release
+        else -> null
+    }
+    SegmentedGroup {
+        val shapes = ListItemDefaults.segmentedShapes(0, 1)
+        SegmentedListItem(
+            onClick = {
+                when {
+                    status is Updater.Status.Off -> Unit
+                    release != null -> scope.launch(Dispatchers.IO) { Updater.install(ctx, release) }
+                    else -> scope.launch(Dispatchers.IO) { Updater.check(ctx, force = true) }
+                }
+            },
+            shapes = shapes,
+            modifier = Modifier.focusIndicator(shapes.focusedShape, isInside = true),
+            supportingContent = {
+                Text(when (val s = status) {
+                    Updater.Status.Off -> "Test builds don't update from here"
+                    Updater.Status.Unknown -> "You have version $current. Peekwell looks for a new one twice a day"
+                    Updater.Status.Checking -> "Looking for a new version"
+                    is Updater.Status.UpToDate -> "Version $current is the newest. Looked " +
+                        if (System.currentTimeMillis() - s.checkedAt < 60_000) "just now"
+                        else android.text.format.DateUtils.getRelativeTimeSpanString(s.checkedAt, System.currentTimeMillis(),
+                            android.text.format.DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar { it.lowercase() }
+                    is Updater.Status.Available -> "You have $current. Downloads it" +
+                        (if (s.release.size > 0) " (${(s.release.size + (1 shl 19)) shr 20} MB)" else "") + ", then Android asks to install it"
+                    is Updater.Status.Downloading -> "Downloading ${s.release.version}: ${s.percent}%"
+                    is Updater.Status.Installing -> "Choose Update when Android asks"
+                    is Updater.Status.Failed -> s.message + if (s.release != null) ". Choose to try again" else ""
+                })
+            },
+        ) {
+            Text(when (val s = status) {
+                Updater.Status.Off -> "Updates"
+                is Updater.Status.Available -> "Update to ${s.release.version}"
+                is Updater.Status.Downloading, is Updater.Status.Installing -> "Updating"
+                is Updater.Status.Failed -> if (s.release != null) "Update to ${s.release.version}" else "Look for an update"
+                else -> "Look for an update"
+            })
         }
     }
 }
