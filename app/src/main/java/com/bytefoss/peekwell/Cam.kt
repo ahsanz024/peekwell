@@ -355,6 +355,13 @@ class Cam {
         @JvmStatic
         fun getPauseMinutes(ctx: Context): Int = if (getPausedUntil(ctx) > 0) getPrefs(ctx).getInt("pause_minutes", 0) else 0
 
+        /** How long cycle mode shows each camera, in seconds: 3 or 5. */
+        @JvmStatic
+        fun getCycleSeconds(ctx: Context): Int = getPrefs(ctx).getInt("cycle_seconds", 5).let { if (it == 3) 3 else 5 }
+
+        @JvmStatic
+        fun setCycleSeconds(ctx: Context, seconds: Int) = getPrefs(ctx).edit().putInt("cycle_seconds", seconds).apply()
+
         private fun getPrefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("cams", Context.MODE_PRIVATE)
     }
 }

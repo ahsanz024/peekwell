@@ -39,7 +39,14 @@ android {
     }
 
     buildTypes {
+        // a test build installs beside the release, as "Peekwell Dev", rather than over it: Android won't replace an
+        // app signed with another key, and uninstalling it would delete the cameras saved in it
+        debug {
+            applicationIdSuffix '.dev'
+            manifestPlaceholders = [appLabel: 'Peekwell Dev']
+        }
         release {
+            manifestPlaceholders = [appLabel: 'Peekwell']
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')

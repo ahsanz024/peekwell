@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.media3.common.VideoSize
+import androidx.media3.common.C
+import androidx.media3.common.Tracks
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -215,7 +217,12 @@ fun Modifier.focusIndicator(shape: Shape, isInside: Boolean = false): Modifier =
 @Composable
 fun StatusLabel(text: String, dotColor: Color, modifier: Modifier = Modifier, isSmall: Boolean = false, isCompact: Boolean = false) {
     // isCompact: smaller still, for the small pop-up, where the small tag took half the card's width
-    Surface(modifier, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)) {
+    // its text colour named: a see-through tone matches none of the theme's, so Surface couldn't pick one and the
+    // text came out black, unreadable over a black screen
+    Surface(
+        modifier, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Row(
             Modifier.padding(
                 horizontal = if (isCompact) 7.dp else if (isSmall) 10.dp else 16.dp,
@@ -251,7 +258,7 @@ fun StatusLabel(text: String, dotColor: Color, modifier: Modifier = Modifier, is
 @Composable
 fun LiveVideo(
     cam: Cam, hd: Boolean, modifier: Modifier = Modifier, surface: Boolean = false, muted: Boolean = true,
-    onPlaying: (Boolean) -> Unit = {}, onFirstFrame: () -> Unit = {},
+    onPlaying: (Boolean) -> Unit = {}, onFirstFrame: () -> Unit = {}, onHasSound: (Boolean) -> Unit = {},
     retryRequest: Int = 0, onFailed: (Boolean) -> Unit = {}, failedAction: @Composable () -> Unit = {},
     isPaused: Boolean = false, isFitted: Boolean = false, videoLayer: GraphicsLayerScope.() -> Unit = {},
 ) {
@@ -278,6 +285,7 @@ fun LiveVideo(
             isFailed = false
         }
         LaunchedEffect(isPaused, shownLive) { shownLive?.isPaused = isPaused }
+        LaunchedEffect(muted, shownLive) { shownLive?.isMuted = muted }
         // the video's width over its height, from its pixels and their shape; 0 until the first frame says
         var videoAspect by remember { mutableFloatStateOf(0f) }
         Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
@@ -321,6 +329,10 @@ fun LiveVideo(
                         // the stream stalled mid-way: Wi-Fi or the camera; Live tries again on its own
                         override fun onPlaybackStateChanged(state: Int) {
                             if (state == Player.STATE_BUFFERING && waitingText == null) waitingText = "Reconnecting…"
+                        }
+
+                        override fun onTracksChanged(tracks: Tracks) {
+                            if (!tracks.isEmpty) onHasSound(tracks.containsType(C.TRACK_TYPE_AUDIO))
                         }
 
                         override fun onVideoSizeChanged(size: VideoSize) {

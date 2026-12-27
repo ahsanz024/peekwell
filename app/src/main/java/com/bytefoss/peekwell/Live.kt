@@ -23,13 +23,19 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
  * to retry) and only tries every SLOW_RETRY_MS, so a camera that rebooted still comes back on its own.
  */
 @OptIn(UnstableApi::class) // RtspMediaSource and the custom LoadControl are media3's "unstable" API
-class Live(private val ctx: Context, private val cam: Cam, private val hd: Boolean, private val target: View, private val isMuted: Boolean) {
+class Live(private val ctx: Context, private val cam: Cam, private val hd: Boolean, private val target: View, isMuted: Boolean) {
     private val handler = Handler(Looper.getMainLooper())
     private var released = false
     private var failingSince = 0L // when this run of failures began; 0 while it plays
     /** Failing for longer than the quick retries last. */
     var hasGivenUp = false
         private set
+    /** Silent: only one camera on screen is heard at a time, and which one can change while both play. */
+    var isMuted = isMuted
+        set(value) {
+            field = value
+            if (!released) player.volume = if (value) 0f else 1f
+        }
     /** Told each time the stream stops: with the error, or null when the camera ended it or it stalled. */
     @JvmField var onStreamLost: (PlaybackException?) -> Unit = {}
     private val listeners = mutableListOf<Player.Listener>() // the screen's, moved to each new player
@@ -86,6 +92,9 @@ class Live(private val ctx: Context, private val cam: Cam, private val hd: Boole
         // live view: start after half a second of video instead of the default 2.5 s
         val newPlayer = ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 300, 300).build())
+            // release() waits on the main thread for the playback thread to stop; Cycle releases one at a switch, so
+            // a camera slow to hang up mustn't hold the screen for long
+            .setReleaseTimeoutMs(RELEASE_TIMEOUT_MS)
             .build()
         if (target is TextureView) newPlayer.setVideoTextureView(target) else newPlayer.setVideoSurfaceView(target as SurfaceView)
         // RTP over TCP: UDP packets get lost on Wi-Fi and the picture smears
@@ -94,7 +103,7 @@ class Live(private val ctx: Context, private val cam: Cam, private val hd: Boole
         )
         newPlayer.addListener(ownListener)
         listeners.forEach(newPlayer::addListener)
-        if (isMuted) newPlayer.volume = 0f
+        newPlayer.volume = if (isMuted) 0f else 1f
         newPlayer.playWhenReady = true
         newPlayer.prepare()
         return newPlayer
@@ -129,5 +138,6 @@ class Live(private val ctx: Context, private val cam: Cam, private val hd: Boole
         private const val QUICK_RETRY_MS = 10_000L
         private const val SLOW_RETRY_MS = 30_000L
         private const val STALL_MS = 15_000L // waiting this long for data counts as lost
+        private const val RELEASE_TIMEOUT_MS = 250L
     }
 }

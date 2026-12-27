@@ -60,6 +60,10 @@ import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
 
 /**
+ * Live view, opened as one of three: one camera full screen (MODE_SINGLE, the camera "i"), every camera at once
+ * (MODE_ALL, see AllCameras), or one after another (MODE_CYCLE, see CycleCameras). From every camera at once, OK
+ * opens the chosen one full screen and Back returns to them all.
+ *
  * One camera full screen with sound. OK pauses, Left/Right switches camera, Up zooms in, Back returns to the grid.
  * Zoomed in, the arrows move round the picture, OK zooms in further and Back shows the whole picture again. On a
  * phone, pinch or double-tap zooms and dragging moves.
@@ -73,13 +77,37 @@ class PlayerActivity : ComponentActivity() {
             finish()
             return
         }
-        setContent { CamTheme { Player(cams, start) } }
+        val mode = intent.getStringExtra("mode") ?: MODE_SINGLE
+        setContent { CamTheme { Viewer(cams, start, mode) } }
+    }
+
+    companion object {
+        const val MODE_SINGLE = "single"
+        const val MODE_ALL = "all"
+        const val MODE_CYCLE = "cycle"
     }
 }
 
 @Composable
-private fun Player(cams: List<Cam>, start: Int) {
-    var index by rememberSaveable { mutableIntStateOf(start) }
+private fun Viewer(cams: List<Cam>, start: Int, openMode: String) {
+    var mode by rememberSaveable { mutableStateOf(openMode) }
+    var chosen by rememberSaveable { mutableIntStateOf(start) }
+    when (mode) {
+        PlayerActivity.MODE_ALL ->
+            AllCameras(cams, chosen, onChoose = { chosen = it }, onOpen = { chosen = it; mode = PlayerActivity.MODE_SINGLE })
+        PlayerActivity.MODE_CYCLE -> CycleCameras(cams)
+        else -> {
+            val isFromAll = openMode == PlayerActivity.MODE_ALL
+            // registered before Player's own, so Back while zoomed in still shows the whole picture first
+            BackHandler(enabled = isFromAll) { mode = PlayerActivity.MODE_ALL }
+            // the camera shown is the chosen one: one switched to here with ◀ ▶ is still chosen back in All cameras
+            Player(cams, chosen, backAction = if (isFromAll) "All cameras" else "Cameras", onIndexChange = { chosen = it })
+        }
+    }
+}
+
+@Composable
+private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChange: (Int) -> Unit) {
     val cam = cams[index]
     // the stream plays only while the screen is started, as the grid's does
     val started by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -172,7 +200,7 @@ private fun Player(cams: List<Cam>, start: Int) {
                     else -> 0
                 }
                 if (step == 0 || cams.size < 2) return@onKeyEvent false
-                if (isDown) index = (index + step + cams.size) % cams.size
+                if (isDown) onIndexChange((index + step + cams.size) % cams.size)
                 true
             }
             // a phone: pinch zooms and a drag moves round the zoomed picture; a double tap zooms in on where it's
@@ -262,7 +290,7 @@ private fun Player(cams: List<Cam>, start: Int) {
                     KeyHint("OK", if (isPaused) "Play" else "Pause")
                     if (!isVideoFailed) KeyHint("▲", "Zoom")
                     if (cams.size > 1) KeyHint("◀ ▶", "Switch camera")
-                    KeyHint("Back", "Cameras")
+                    KeyHint("Back", backAction)
                 }
             }
         }

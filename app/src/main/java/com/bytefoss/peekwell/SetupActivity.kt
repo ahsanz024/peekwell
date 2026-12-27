@@ -186,6 +186,12 @@ class SettingsActivity : ComponentActivity() {
                         Text(status, Modifier.padding(top = 12.dp).widthIn(max = TEXT_WIDTH), style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.error)
                     }
+                    Heading("Cycle")
+                    val cycleSeconds = remember { mutableStateOf(Cam.getCycleSeconds(this@SettingsActivity).toString()) }
+                    Connected(listOf("3" to "3 seconds", "5" to "5 seconds"), cycleSeconds) {
+                        Cam.setCycleSeconds(this@SettingsActivity, it.toInt())
+                    }
+                    Hint("How long Cycle, at the top of the cameras, shows each camera before the next")
                     Heading("Help")
                     var isSourceShown by remember { mutableStateOf(false) }
                     SegmentedGroup {
