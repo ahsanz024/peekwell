@@ -111,6 +111,7 @@ class Cam {
                     .put("moved_to", camera.movedTo).put("move_declined", camera.moveDeclined))
             }
             getPrefs(ctx).edit().putString("cams", camerasJson.toString()).apply()
+            CameraWidget.update(ctx)
         }
 
         /**
@@ -130,7 +131,10 @@ class Cam {
         fun isAlertsOn(ctx: Context): Boolean = getPrefs(ctx).getBoolean("alerts", true)
 
         @JvmStatic
-        fun setAlerts(ctx: Context, on: Boolean) = getPrefs(ctx).edit().putBoolean("alerts", on).apply()
+        fun setAlerts(ctx: Context, on: Boolean) {
+            getPrefs(ctx).edit().putBoolean("alerts", on).apply()
+            CameraWidget.update(ctx)
+        }
 
         /** How alerts sound, for all cameras: VOICE (the default), CHIME or MUTE. */
         @JvmStatic
@@ -340,9 +344,12 @@ class Cam {
 
         /** Pause from Settings: every camera stays quiet for minutes, then alerts come back; 0 resumes them now. */
         @JvmStatic
-        fun pauseAllAlerts(ctx: Context, minutes: Int) = getPrefs(ctx).edit()
-            .putLong("paused_until", if (minutes == 0) 0L else System.currentTimeMillis() + minutes * 60_000L)
-            .putInt("pause_minutes", minutes).apply()
+        fun pauseAllAlerts(ctx: Context, minutes: Int) {
+            getPrefs(ctx).edit()
+                .putLong("paused_until", if (minutes == 0) 0L else System.currentTimeMillis() + minutes * 60_000L)
+                .putInt("pause_minutes", minutes).apply()
+            CameraWidget.update(ctx)
+        }
 
         /** Until when (System.currentTimeMillis) every camera is paused; 0 when it isn't, or the pause is over. */
         @JvmStatic

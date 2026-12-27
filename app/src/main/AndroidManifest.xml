@@ -34,7 +34,9 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".PlayerActivity" android:exported="false" />
+        <!-- its own task when the home-screen widget opens it (CameraWidget), so that clears none of the app's screens -->
+        <activity android:name=".PlayerActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.viewer" />
         <activity android:name=".SetupActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
@@ -50,6 +52,14 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Watches the user's own security cameras on the home network for motion and shows a small live pop-up alert" />
         </service>
+
+        <!-- The home-screen widget on a phone; TVs have none -->
+        <receiver android:name=".CameraWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/camera_widget_info" />
+        </receiver>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
