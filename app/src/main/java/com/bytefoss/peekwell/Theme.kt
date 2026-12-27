@@ -14,6 +14,11 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import android.content.Context
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.media3.common.VideoSize
@@ -140,12 +145,46 @@ internal val AppColors = darkColorScheme(
 
 /** Material 3 Expressive: its shapes and type, the app's colour scheme (AppColors), and the expressive (springy) motion. */
 @Composable
-fun CamTheme(content: @Composable () -> Unit) {
+fun CamTheme(isFitted: Boolean = true, content: @Composable () -> Unit) {
     MaterialExpressiveTheme(colorScheme = AppColors, motionScheme = MotionScheme.expressive()) {
         // No 48 dp touch target round small controls on a TV: it has no touch screen, and the invisible margin would
         // put the focus ring further from a button above and below than at its sides. A phone keeps it, for fingers
-        if (isTv()) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content)
-        else content()
+        val sized: @Composable () -> Unit =
+            if (isTv()) { { CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content) } }
+            else content
+        if (isFitted) FittedToScreen(sized) else sized()
+    }
+}
+
+/**
+ * Fit to screen, for a TV that crops the edges of its picture (overscan): the share of the screen's width and
+ * height left black at each edge. Every page reads it, so a change in Settings shows at once.
+ */
+object ScreenFit {
+    private var state: MutableIntState? = null
+
+    /** Read from the saved setting the first time: made with its value, not written to while a page is drawn. */
+    fun state(ctx: Context): MutableIntState = state ?: mutableIntStateOf(Cam.getScreenInset(ctx)).also { state = it }
+}
+
+/**
+ * A dialog no larger than the fitted screen. It draws in a window of its own, which the page's margins don't reach,
+ * but it's centred: kept within the fitted width and height, none of it reaches the edges a TV cuts off.
+ */
+@Composable
+fun Modifier.insideFittedScreen(): Modifier {
+    val config = LocalConfiguration.current
+    val left = 1f - 2 * ScreenFit.state(LocalContext.current).intValue / 100f
+    return widthIn(max = config.screenWidthDp.dp * left).heightIn(max = config.screenHeightDp.dp * left)
+}
+
+/** The page, drawn ScreenFit's share in from each edge of the screen, on black. The same layout at 0, so nothing restarts when it changes. */
+@Composable
+private fun FittedToScreen(content: @Composable () -> Unit) {
+    val percent by ScreenFit.state(LocalContext.current)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val share = percent / 100f
+        Box(Modifier.fillMaxSize().padding(horizontal = maxWidth * share, vertical = maxHeight * share)) { content() }
     }
 }
 

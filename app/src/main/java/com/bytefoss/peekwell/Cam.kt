@@ -362,6 +362,15 @@ class Cam {
         @JvmStatic
         fun setCycleSeconds(ctx: Context, seconds: Int) = getPrefs(ctx).edit().putInt("cycle_seconds", seconds).apply()
 
+        /** Fit to screen: how far in from each edge of the screen Peekwell draws, in percent, for a TV that crops its picture. */
+        @JvmStatic
+        fun getScreenInset(ctx: Context): Int = getPrefs(ctx).getInt("screen_inset", 0).coerceIn(0, MAX_SCREEN_INSET)
+
+        @JvmStatic
+        fun setScreenInset(ctx: Context, percent: Int) = getPrefs(ctx).edit().putInt("screen_inset", percent).apply()
+
+        const val MAX_SCREEN_INSET = 10
+
         private fun getPrefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("cams", Context.MODE_PRIVATE)
     }
 }

@@ -82,6 +82,7 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,6 +93,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -118,6 +123,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Date
@@ -169,50 +176,70 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             CamTheme {
                 var status by remember { mutableStateOf("") }
-                Column(
-                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
-                        .pageInsets().verticalScroll(rememberScrollState()).pageMargins(horizontal = 96.dp, vertical = 40.dp),
-                ) {
-                    // The version sits beside the title: a plain text at the bottom can't be focused, so the remote
-                    // could never scroll down to it
-                    Row(Modifier.widthIn(max = 720.dp), verticalAlignment = Alignment.CenterVertically) { // ends where the lists do
-                        Text("Settings", style = MaterialTheme.typography.headlineLargeEmphasized, color = MaterialTheme.colorScheme.onSurface)
-                        Spacer(Modifier.weight(1f))
-                        Text("v" + packageManager.getPackageInfo(packageName, 0).versionName,
-                            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    AlertSettings(this@SettingsActivity) { askOverlayPermission(this@SettingsActivity)?.let { status = it } }
-                    if (status.isNotEmpty()) {
-                        Text(status, Modifier.padding(top = 12.dp).widthIn(max = TEXT_WIDTH), style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.error)
-                    }
-                    Heading("Cycle")
-                    val cycleSeconds = remember { mutableStateOf(Cam.getCycleSeconds(this@SettingsActivity).toString()) }
-                    Connected(listOf("3" to "3 seconds", "5" to "5 seconds"), cycleSeconds) {
-                        Cam.setCycleSeconds(this@SettingsActivity, it.toInt())
-                    }
-                    Hint("How long Cycle, at the top of the cameras, shows each camera before the next")
-                    Heading("Help")
-                    var isSourceShown by remember { mutableStateOf(false) }
-                    SegmentedGroup {
-                        listOf(
-                            Triple("Report a problem", "Checks your cameras and shows a report you can send from your phone") {
-                                startActivity(Intent(this@SettingsActivity, ReportActivity::class.java))
-                            },
-                            Triple("Source code", "Peekwell is open source: ${SOURCE_URL.removePrefix("https://")}") { isSourceShown = true },
-                            Triple("Open source licenses", "The libraries Peekwell is built with") {
-                                startActivity(Intent(this@SettingsActivity, LicensesActivity::class.java))
-                            },
-                        ).forEachIndexed { i, (title, description, onClick) ->
-                            val shapes = ListItemDefaults.segmentedShapes(i, 3)
-                            SegmentedListItem(
-                                onClick = onClick, shapes = shapes,
-                                modifier = Modifier.focusIndicator(shapes.focusedShape, isInside = true),
-                                supportingContent = { Text(description) },
-                            ) { Text(title) }
+                var isFitting by rememberSaveable { mutableStateOf(false) }
+                val fitFocus = remember { FocusRequester() }
+                Box {
+                    Column(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
+                            .pageInsets().verticalScroll(rememberScrollState()).pageMargins(horizontal = 96.dp, vertical = 40.dp),
+                    ) {
+                        // The version sits beside the title: a plain text at the bottom can't be focused, so the remote
+                        // could never scroll down to it
+                        Row(Modifier.widthIn(max = 720.dp), verticalAlignment = Alignment.CenterVertically) { // ends where the lists do
+                            Text("Settings", style = MaterialTheme.typography.headlineLargeEmphasized, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.weight(1f))
+                            Text("v" + packageManager.getPackageInfo(packageName, 0).versionName,
+                                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        AlertSettings(this@SettingsActivity) { askOverlayPermission(this@SettingsActivity)?.let { status = it } }
+                        if (status.isNotEmpty()) {
+                            Text(status, Modifier.padding(top = 12.dp).widthIn(max = TEXT_WIDTH), style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        Heading("Cycle")
+                        val cycleSeconds = remember { mutableStateOf(Cam.getCycleSeconds(this@SettingsActivity).toString()) }
+                        Connected(listOf("3" to "3 seconds", "5" to "5 seconds"), cycleSeconds) {
+                            Cam.setCycleSeconds(this@SettingsActivity, it.toInt())
+                        }
+                        Hint("How long Cycle, at the top of the cameras, shows each camera before the next")
+                        if (isTv()) {
+                            Heading("Screen")
+                            SegmentedGroup {
+                                val shapes = ListItemDefaults.segmentedShapes(0, 1)
+                                val percent by ScreenFit.state(this@SettingsActivity)
+                                SegmentedListItem(
+                                    onClick = { isFitting = true }, shapes = shapes,
+                                    modifier = Modifier.focusRequester(fitFocus).focusIndicator(shapes.focusedShape, isInside = true),
+                                    supportingContent = {
+                                        Text(if (percent == 0) "Edge to edge. Choose this if your TV cuts off the edges of the picture"
+                                            else "$percent% in from each edge of the screen")
+                                    },
+                                ) { Text("Fit to screen") }
+                            }
+                        }
+                        Heading("Help")
+                        var isSourceShown by remember { mutableStateOf(false) }
+                        SegmentedGroup {
+                            listOf(
+                                Triple("Report a problem", "Checks your cameras and shows a report you can send from your phone") {
+                                    startActivity(Intent(this@SettingsActivity, ReportActivity::class.java))
+                                },
+                                Triple("Source code", "Peekwell is open source: ${SOURCE_URL.removePrefix("https://")}") { isSourceShown = true },
+                                Triple("Open source licenses", "The libraries Peekwell is built with") {
+                                    startActivity(Intent(this@SettingsActivity, LicensesActivity::class.java))
+                                },
+                            ).forEachIndexed { i, (title, description, onClick) ->
+                                val shapes = ListItemDefaults.segmentedShapes(i, 3)
+                                SegmentedListItem(
+                                    onClick = onClick, shapes = shapes,
+                                    modifier = Modifier.focusIndicator(shapes.focusedShape, isInside = true),
+                                    supportingContent = { Text(description) },
+                                ) { Text(title) }
+                            }
+                        }
+                        if (isSourceShown) SourceCodeDialog { isSourceShown = false }
                     }
-                    if (isSourceShown) SourceCodeDialog { isSourceShown = false }
+                    if (isFitting) FitToScreen { isFitting = false; fitFocus.requestFocus() }
                 }
             }
         }
@@ -225,6 +252,7 @@ private fun SourceCodeDialog(onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.insideFittedScreen(),
         title = { Text("Source code") },
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1008,6 +1036,7 @@ internal fun ConfirmDialog(title: String, text: String, confirmLabel: String, on
     val cancelFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.insideFittedScreen(),
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
@@ -1266,6 +1295,57 @@ private fun Action(text: String, isPrimary: Boolean = false, modifier: Modifier 
     val buttonModifier = modifier.focusIndicator(CircleShape)
     if (isPrimary) Button(onClick = onClick, modifier = buttonModifier, shapes = ButtonDefaults.shapes()) { Text(text) }
     else FilledTonalButton(onClick = onClick, modifier = buttonModifier, shapes = ButtonDefaults.shapes()) { Text(text) }
+}
+
+/**
+ * Fit to screen: a green frame at the edges of what Peekwell draws. ◀ makes the picture smaller until all four
+ * sides of the frame show on the TV, ▶ bigger; it changes at once, OK keeps it and Back puts it back.
+ */
+@Composable
+private fun FitToScreen(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var percent by ScreenFit.state(ctx)
+    val focus = remember { FocusRequester() }
+    // anything but OK puts back what was saved: Back, and leaving with Home too, so every page isn't left at a size
+    // that was only being tried. On a TV leaving means stopping; the saved value is the one before, after rotating too
+    val restore = { percent = Cam.getScreenInset(ctx); onClose() }
+    BackHandler { restore() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) restore() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(6.dp, MaterialTheme.colorScheme.primary)
+            .focusRequester(focus).focusable()
+            .onPreviewKeyEvent { event ->
+                val step = when (event.key) {
+                    Key.DirectionLeft, Key.DirectionDown -> 1
+                    Key.DirectionRight, Key.DirectionUp -> -1
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> 0
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) {
+                    if (step == 0) { Cam.setScreenInset(ctx, percent); onClose() }
+                    else percent = (percent + step).coerceIn(0, Cam.MAX_SCREEN_INSET)
+                }
+                true
+            },
+    ) {
+        Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Fit to screen", style = MaterialTheme.typography.headlineLargeEmphasized, color = MaterialTheme.colorScheme.onSurface)
+            Text("Press ◀ until you can see the green frame on all four sides of the screen",
+                Modifier.padding(top = 16.dp).widthIn(max = TEXT_WIDTH), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(if (percent == 0) "Edge to edge" else "$percent% in from each edge", Modifier.padding(top = 24.dp),
+                style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+            Text("◀ Smaller    ▶ Bigger    OK Keep    Back Cancel", Modifier.padding(top = 24.dp),
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
