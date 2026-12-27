@@ -371,6 +371,10 @@ class Cam {
 
         const val MAX_SCREEN_INSET = 10
 
+        /** Every saved setting, cameras included: what Send setup sends and Get setup replaces. */
+        @JvmStatic
+        fun getSettings(ctx: Context): SharedPreferences = getPrefs(ctx)
+
         private fun getPrefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("cams", Context.MODE_PRIVATE)
     }
 }
