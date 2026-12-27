@@ -47,7 +47,7 @@ public class SetupTransferTest {
     public void exportKeepsTypesAndLeavesThisDevicesOwn() throws IOException {
         SetupTransfer.Setup setup = SetupTransfer.readSetup(SetupTransfer.exportSetup(oldDevice(), "Living Room TV"));
         assertEquals("Living Room TV", setup.getFromName());
-        assertEquals(true, setup.getSettings().get("alerts"));
+        assertFalse(setup.getSettings().containsKey("alerts")); // each device alerts or not on its own
         assertEquals(3, setup.getSettings().get("cycle_seconds"));
         assertEquals(new HashSet<>(Arrays.asList("Motion", "Vehicle")), setup.getSettings().get("kinds_off"));
         assertFalse(setup.getSettings().containsKey("screen_inset"));

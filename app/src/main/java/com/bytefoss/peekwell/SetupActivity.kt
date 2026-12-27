@@ -1086,7 +1086,8 @@ private fun AlertSettings(ctx: Context, askOverlayPermission: () -> Unit) {
     var isLabelShown by remember { mutableStateOf(Cam.isLabelShown(ctx)) }
     var isTimerShown by remember { mutableStateOf(Cam.isTimerShown(ctx)) }
     SegmentedGroup {
-        SwitchItem("Motion alerts", "Shows a live picture over any app when a camera detects something", isAlertsOn, 0, 3) { isOn ->
+        SwitchItem("Motion alerts on this device", "Shows a live picture over any app when a camera detects something. " +
+                "Each device has its own: turn it off on a phone and the TV still alerts", isAlertsOn, 0, 3) { isOn ->
             isAlertsOn = isOn
             Cam.setAlerts(ctx, isOn)
             if (isOn && !Settings.canDrawOverlays(ctx)) askOverlayPermission()
@@ -1226,7 +1227,12 @@ private fun Modifier.repeatOnHold(onStep: () -> Unit): Modifier = composed {
 /** A single choice as a connected Material 3 Expressive button group. */
 @Composable
 private fun Connected(options: List<Pair<String, String>>, selected: MutableState<String>, onPick: (String) -> Unit) {
-    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+    // onto a second line on a phone held upright, rather than squeezing each option until its words break ("8 hour s")
+    FlowRow(
+        Modifier.padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         options.forEachIndexed { i, (value, text) ->
             val shapes: ToggleButtonShapes = when (i) {
                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -1248,7 +1254,7 @@ private fun Connected(options: List<Pair<String, String>>, selected: MutableStat
                 // a step lighter than the page's container tone, so an unchosen option still shows as a button on it
                 colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
             ) {
-                Text(text)
+                Text(text, maxLines = 1, softWrap = false)
             }
         }
     }

@@ -38,8 +38,11 @@ object SetupTransfer {
     private const val MAX_FRAME = 1 shl 20 // a setup is a few KB: anything near this is not one
     private val AAD = HELLO.toByteArray()
 
-    /** Settings that stay with a device: how its own TV crops the picture, a pause for a while, bookkeeping. */
-    private val KEPT_HERE = setOf("screen_inset", "paused_until", "pause_minutes", "streams_checked")
+    /**
+     * Settings that stay with a device: whether it alerts at all (a phone may stay quiet while the TV alerts), how its
+     * own TV crops the picture, a pause for a while, bookkeeping.
+     */
+    private val KEPT_HERE = setOf("alerts", "screen_inset", "paused_until", "pause_minutes", "streams_checked")
     private const val CAMS = "cams"
 
     // ---- what's sent ----------------------------------------------------------------------------------------------

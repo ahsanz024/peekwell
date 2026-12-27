@@ -288,7 +288,8 @@ fun CycleCameras(cams: List<Cam>) {
         val edge = Modifier.zIndex(2f).windowInsetsPadding(WindowInsets.safeDrawing)
         val position = if (cams.size > 1) "  ·  ${index + 1} of ${cams.size}" else ""
         StatusLabel(
-            cams[index].name + position + if (isHeld) "  ·  Held" else if (cams.size > 1) "  ·  Every $seconds s" else "",
+            // a phone has the time on its own button: shown again here, the tag ran into it
+            cams[index].name + position + if (isHeld) "  ·  Held" else if (cams.size > 1 && isTv) "  ·  Every $seconds s" else "",
             if (isHeld) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
             Modifier.align(Alignment.TopStart).then(edge).padding(if (isTv) 48.dp else 16.dp),
         )
