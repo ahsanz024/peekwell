@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -194,7 +196,7 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
 @Composable
 fun CycleCameras(cams: List<Cam>) {
     val ctx = LocalContext.current
-    val seconds = remember { Cam.getCycleSeconds(ctx) }
+    var seconds by remember { mutableIntStateOf(Cam.getCycleSeconds(ctx)) }
     val started by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -207,7 +209,7 @@ fun CycleCameras(cams: List<Cam>) {
     // timed by the clock, not an animation: with the TV's animations off an animation ends at once, and every camera
     // would flash past. The bar reads it only while drawing, so its filling redraws the bar, not the screen
     var turn by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(index, isHeld, started) {
+    LaunchedEffect(index, isHeld, started, seconds) {
         turn = 0f
         if (isHeld || cams.size < 2 || !started.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
         val turnMs = seconds * 1000L
@@ -221,8 +223,16 @@ fun CycleCameras(cams: List<Cam>) {
     }
     var hintRequest by remember { mutableIntStateOf(0) }
     val hints = rememberFading(hintRequest, isKept = isHeld)
+    // Choosing a camera holds it: it stays until OK resumes cycling
     fun step(by: Int) {
         index = (index + by + cams.size) % cams.size
+        isHeld = true
+        hintRequest++
+    }
+    // 3 or 5 seconds, changed here as in Settings, and kept for next time
+    fun setSeconds(to: Int) {
+        seconds = to
+        Cam.setCycleSeconds(ctx, to)
         hintRequest++
     }
     Box(
@@ -238,7 +248,8 @@ fun CycleCameras(cams: List<Cam>) {
                     Key.MediaPause -> if (!isDown) isHeld = true
                     Key.DirectionRight -> if (isDown) step(1)
                     Key.DirectionLeft -> if (isDown) step(-1)
-                    Key.DirectionUp, Key.DirectionDown -> if (isDown) hintRequest++
+                    Key.DirectionUp -> if (isDown) setSeconds(5)
+                    Key.DirectionDown -> if (isDown) setSeconds(3)
                     else -> return@onKeyEvent false
                 }
                 true
@@ -266,7 +277,7 @@ fun CycleCameras(cams: List<Cam>) {
         val edge = Modifier.zIndex(2f).windowInsetsPadding(WindowInsets.safeDrawing)
         val position = if (cams.size > 1) "  ·  ${index + 1} of ${cams.size}" else ""
         StatusLabel(
-            cams[index].name + position + if (isHeld) "  ·  Held" else "",
+            cams[index].name + position + if (isHeld) "  ·  Held" else if (cams.size > 1) "  ·  Every $seconds s" else "",
             if (isHeld) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
             Modifier.align(Alignment.TopStart).then(edge).padding(if (isTv) 48.dp else 16.dp),
         )
@@ -283,11 +294,19 @@ fun CycleCameras(cams: List<Cam>) {
         ) {
             if (isTv) {
                 KeyHint("OK", if (isHeld) "Resume cycling" else "Hold this camera")
-                if (cams.size > 1) KeyHint("◀ ▶", "Previous or next")
+                if (cams.size > 1) KeyHint("◀ ▶", "Choose a camera")
+                if (cams.size > 1) KeyHint("▲ ▼", "5 or 3 seconds")
                 KeyHint("Back", "Cameras")
             } else {
                 KeyHint("Tap", if (isHeld) "Resume cycling" else "Hold this camera")
             }
+        }
+        // a phone has no ▲ ▼: a button for the time, always there, as a hint fades
+        if (!isTv && cams.size > 1) {
+            FilledTonalButton(
+                { setSeconds(if (seconds == 5) 3 else 5) },
+                Modifier.align(Alignment.TopEnd).then(edge).padding(16.dp),
+            ) { Text("Every $seconds s") }
         }
     }
 }
