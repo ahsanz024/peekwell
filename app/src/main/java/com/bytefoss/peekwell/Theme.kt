@@ -215,7 +215,12 @@ fun Modifier.focusIndicator(shape: Shape, isInside: Boolean = false): Modifier =
 @Composable
 fun StatusLabel(text: String, dotColor: Color, modifier: Modifier = Modifier, isSmall: Boolean = false, isCompact: Boolean = false) {
     // isCompact: smaller still, for the small pop-up, where the small tag took half the card's width
-    Surface(modifier, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)) {
+    // its text colour named: a see-through tone matches none of the theme's, so Surface couldn't pick one and the
+    // text came out black, unreadable over a black screen
+    Surface(
+        modifier, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Row(
             Modifier.padding(
                 horizontal = if (isCompact) 7.dp else if (isSmall) 10.dp else 16.dp,
@@ -278,6 +283,7 @@ fun LiveVideo(
             isFailed = false
         }
         LaunchedEffect(isPaused, shownLive) { shownLive?.isPaused = isPaused }
+        LaunchedEffect(muted, shownLive) { shownLive?.isMuted = muted }
         // the video's width over its height, from its pixels and their shape; 0 until the first frame says
         var videoAspect by remember { mutableFloatStateOf(0f) }
         Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {

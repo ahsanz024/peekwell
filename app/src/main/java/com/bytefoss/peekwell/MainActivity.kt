@@ -148,6 +148,7 @@ private fun Grid() {
         }
     }
     var isSettingsFocused by remember { mutableStateOf(false) }
+    var focusedViewHint by remember { mutableStateOf<String?>(null) } // All cameras or Cycle has focus: what OK does
     val focus = remember(cams.size) { List(cams.size + 1) { FocusRequester() } }
     // a moving tile keeps focus, so the grid wouldn't scroll to follow it: each move brings it into view itself
     val inView = remember(cams.size) { List(cams.size) { BringIntoViewRequester() } }
@@ -234,6 +235,31 @@ private fun Grid() {
         Row(Modifier.fillMaxWidth().padding(top = if (isCompactWidth()) 8.dp else 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.logo), "Peekwell", Modifier.height(44.dp))
             Spacer(Modifier.weight(1f))
+            // with two cameras or more: every camera on screen at once, or each in turn
+            if (cams.size >= 2) {
+                val isCompact = isCompactWidth()
+                listOf(
+                    Triple(PlayerActivity.MODE_ALL, R.drawable.ic_grid_view, "All cameras") to "See every camera at once",
+                    Triple(PlayerActivity.MODE_CYCLE, R.drawable.ic_cycle, "Cycle") to "Show each camera in turn",
+                ).forEach { (button, hint) ->
+                    val (mode, icon, text) = button
+                    FilledTonalButton(
+                        onClick = { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("mode", mode)) },
+                        modifier = Modifier.padding(end = if (isCompact) 8.dp else 16.dp)
+                            .focusProperties { canFocus = movingIndex == null && menuIndex == null }
+                            .focusIndicator(CircleShape)
+                            .onFocusChanged { if (it.hasFocus) focusedViewHint = hint else if (focusedViewHint == hint) focusedViewHint = null },
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = if (isCompact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ContentPadding,
+                    ) {
+                        Icon(painterResource(icon), if (isCompact) text else null, Modifier.size(ButtonDefaults.IconSize))
+                        if (!isCompact) {
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                            Text(text)
+                        }
+                    }
+                }
+            }
             // the settings for every camera; Up from the top row of tiles reaches it
             FilledTonalButton(
                 onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) },
@@ -451,6 +477,7 @@ private fun Grid() {
             movingIndex != null -> listOf("◀ ▶ ▲ ▼" to "Move", "OK" to "Done", "Back" to "Cancel")
             menuIndex != null -> listOf("◀ ▶" to "Choose", "OK" to focusedAction, "Back" to "Close")
             isSettingsFocused -> listOf("OK" to "Open settings")
+            focusedViewHint != null -> listOf("OK" to focusedViewHint!!)
             lastFocus < cams.size -> listOf("OK" to "Full screen", "Hold OK" to "Move, edit, pause or delete")
             else -> listOf("OK" to "Add a camera")
         }
