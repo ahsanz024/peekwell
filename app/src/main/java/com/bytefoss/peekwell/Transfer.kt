@@ -89,9 +89,24 @@ object SetupNetwork {
     private const val SERVICE_TYPE = "_peekwell-setup._tcp"
     private const val TAG = "peekwell"
 
-    /** This device's name, as its settings give it ("Living Room TV"), or its model. */
+    /**
+     * This device's name as it's announced and shown: its settings' name ("Abu's Room TV"), or its model, made plain
+     * (see plainName).
+     */
     fun deviceName(ctx: Context): String =
-        Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
+        plainName(Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME).orEmpty(), Build.MODEL)
+
+    /**
+     * Letters, digits, spaces and hyphens only, at most 40 of them: Android 14's network discovery never announces a
+     * name with an apostrophe in it ("Abu's Room TV" stayed unseen, "Abus Room TV" showed at once), so the other device
+     * found nothing. Other punctuation and non-English letters are left out for the same reason. The model when
+     * nothing is left, and "Peekwell" when not even that.
+     */
+    @JvmStatic
+    fun plainName(name: String, model: String): String {
+        fun plain(text: String) = text.replace(Regex("[^A-Za-z0-9 -]"), "").replace(Regex(" +"), " ").trim().take(40).trim()
+        return plain(name).ifEmpty { plain(model) }.ifEmpty { "Peekwell" }
+    }
 
     /** Says on the network that [name] waits for a setup on [port], until stopped. */
     class Advertiser(ctx: Context, private val name: String, private val port: Int, private val onFailed: () -> Unit) {
