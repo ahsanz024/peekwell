@@ -93,6 +93,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -202,7 +206,7 @@ class SettingsActivity : ComponentActivity() {
                             Heading("Screen")
                             SegmentedGroup {
                                 val shapes = ListItemDefaults.segmentedShapes(0, 1)
-                                val percent = ScreenFit.percent.coerceAtLeast(0)
+                                val percent by ScreenFit.state(this@SettingsActivity)
                                 SegmentedListItem(
                                     onClick = { isFitting = true }, shapes = shapes,
                                     modifier = Modifier.focusRequester(fitFocus).focusIndicator(shapes.focusedShape, isInside = true),
@@ -248,6 +252,7 @@ private fun SourceCodeDialog(onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.insideFittedScreen(),
         title = { Text("Source code") },
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1031,6 +1036,7 @@ internal fun ConfirmDialog(title: String, text: String, confirmLabel: String, on
     val cancelFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.insideFittedScreen(),
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
@@ -1298,11 +1304,19 @@ private fun Action(text: String, isPrimary: Boolean = false, modifier: Modifier 
 @Composable
 private fun FitToScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val before = remember { ScreenFit.percent.coerceAtLeast(0) }
+    var percent by ScreenFit.state(ctx)
     val focus = remember { FocusRequester() }
-    BackHandler { ScreenFit.percent = before; onClose() }
+    // anything but OK puts back what was saved: Back, and leaving with Home too, so every page isn't left at a size
+    // that was only being tried. On a TV leaving means stopping; the saved value is the one before, after rotating too
+    val restore = { percent = Cam.getScreenInset(ctx); onClose() }
+    BackHandler { restore() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) restore() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val percent = ScreenFit.percent.coerceAtLeast(0)
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
             .border(6.dp, MaterialTheme.colorScheme.primary)
@@ -1316,7 +1330,7 @@ private fun FitToScreen(onClose: () -> Unit) {
                 }
                 if (event.type == KeyEventType.KeyDown) {
                     if (step == 0) { Cam.setScreenInset(ctx, percent); onClose() }
-                    else ScreenFit.percent = (percent + step).coerceIn(0, Cam.MAX_SCREEN_INSET)
+                    else percent = (percent + step).coerceIn(0, Cam.MAX_SCREEN_INSET)
                 }
                 true
             },

@@ -610,6 +610,7 @@ private fun MoveDialog(name: String, oldIp: String, newIp: String, onAccept: () 
     val laterFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = { onSetAside(false) },
+        modifier = Modifier.insideFittedScreen(),
         title = { Text("Has $name moved to $newIp?") },
         text = {
             Text("$name isn't answering at $oldIp, and a device at $newIp says it's the same camera. Only use it if " +
