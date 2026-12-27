@@ -217,6 +217,21 @@ class SettingsActivity : ComponentActivity() {
                                 ) { Text("Fit to screen") }
                             }
                         }
+                        Heading("Another device")
+                        SegmentedGroup {
+                            listOf(
+                                Triple("Send setup to another device", "Your cameras, their logins and your settings, over your Wi-Fi", TransferActivity.SEND),
+                                Triple("Get setup from another device", "Set this device up from one that has your cameras", TransferActivity.GET),
+                            ).forEachIndexed { i, (title, description, mode) ->
+                                val shapes = ListItemDefaults.segmentedShapes(i, 2)
+                                SegmentedListItem(
+                                    onClick = { startActivity(Intent(this@SettingsActivity, TransferActivity::class.java).putExtra(TransferActivity.MODE, mode)) },
+                                    shapes = shapes,
+                                    modifier = Modifier.focusIndicator(shapes.focusedShape, isInside = true),
+                                    supportingContent = { Text(description) },
+                                ) { Text(title) }
+                            }
+                        }
                         Heading("Help")
                         var isSourceShown by remember { mutableStateOf(false) }
                         SegmentedGroup {
@@ -1055,7 +1070,7 @@ internal fun ConfirmDialog(title: String, text: String, confirmLabel: String, on
 }
 
 /** Pop-ups over other apps need a permission that many TVs have no Settings screen for; why not, when it can't ask. */
-private fun askOverlayPermission(ctx: Context): String? = try {
+internal fun askOverlayPermission(ctx: Context): String? = try {
     ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
     null
 } catch (e: ActivityNotFoundException) {

@@ -314,6 +314,17 @@ private fun Grid() {
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text("Add camera")
                 }
+                // a second TV or a new phone: everything from the device that has the cameras, rather than each again
+                FilledTonalButton(
+                    onClick = {
+                        ctx.startActivity(Intent(ctx, TransferActivity::class.java).putExtra(TransferActivity.MODE, TransferActivity.GET))
+                    },
+                    modifier = Modifier.padding(top = 12.dp).focusIndicator(CircleShape).onFocusChanged {
+                        val hint = "Get cameras and settings from another device"
+                        if (it.hasFocus) focusedViewHint = hint else if (focusedViewHint == hint) focusedViewHint = null
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Copy from another device") }
             }
         } else {
             val spacing = if (columns == 1) 16.dp else 32.dp

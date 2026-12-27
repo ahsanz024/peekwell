@@ -90,4 +90,5 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-rtsp:1.4.1'
     implementation 'com.google.zxing:core:3.5.3' // the QR code on Report a problem
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517' // the real org.json for SetupTransfer's tests, in place of Android's stub
 }
