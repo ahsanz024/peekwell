@@ -92,6 +92,9 @@ class Live(private val ctx: Context, private val cam: Cam, private val hd: Boole
         // live view: start after half a second of video instead of the default 2.5 s
         val newPlayer = ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 300, 300).build())
+            // release() waits on the main thread for the playback thread to stop; Cycle releases one at a switch, so
+            // a camera slow to hang up mustn't hold the screen for long
+            .setReleaseTimeoutMs(RELEASE_TIMEOUT_MS)
             .build()
         if (target is TextureView) newPlayer.setVideoTextureView(target) else newPlayer.setVideoSurfaceView(target as SurfaceView)
         // RTP over TCP: UDP packets get lost on Wi-Fi and the picture smears
@@ -135,5 +138,6 @@ class Live(private val ctx: Context, private val cam: Cam, private val hd: Boole
         private const val QUICK_RETRY_MS = 10_000L
         private const val SLOW_RETRY_MS = 30_000L
         private const val STALL_MS = 15_000L // waiting this long for data counts as lost
+        private const val RELEASE_TIMEOUT_MS = 250L
     }
 }

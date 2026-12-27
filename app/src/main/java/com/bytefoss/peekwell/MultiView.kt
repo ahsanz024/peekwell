@@ -150,6 +150,11 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
                     for (i in row * columns until minOf(cams.size, (row + 1) * columns)) {
                         val cam = cams[i]
                         val isChosen = i == chosen && cams.size > 1
+                        var hasSound by remember(cam) { mutableStateOf(true) } // until its stream says
+                        // a failed camera retries on its own every 30 s; choosing it tries at once
+                        var isFailed by remember(cam) { mutableStateOf(false) }
+                        var retryRequest by remember(cam) { mutableIntStateOf(0) }
+                        LaunchedEffect(isChosen) { if (isChosen && isFailed) retryRequest++ }
                         Box(
                             Modifier.size(tileWidth, tileHeight)
                                 .pointerInput(i, chosen) {
@@ -157,11 +162,14 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
                                 },
                         ) {
                             if (started.isAtLeast(Lifecycle.State.STARTED)) {
-                                LiveVideo(cam, hd, Modifier.fillMaxSize(), muted = i != chosen, isFitted = true)
+                                LiveVideo(
+                                    cam, hd, Modifier.fillMaxSize(), muted = i != chosen, isFitted = true,
+                                    onHasSound = { hasSound = it }, retryRequest = retryRequest, onFailed = { isFailed = it },
+                                )
                             }
                             if (isChosen) Box(Modifier.fillMaxSize().border(3.dp, MaterialTheme.colorScheme.primary))
                             StatusLabel(
-                                if (isChosen) "${cam.name}  ·  Sound" else cam.name,
+                                if (!isChosen) cam.name else if (hasSound) "${cam.name}  ·  Sound" else "${cam.name}  ·  No sound",
                                 if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                 Modifier.align(Alignment.TopStart).padding(if (isTv) 16.dp else 8.dp),
                                 isSmall = true,
@@ -177,7 +185,7 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             if (isTv) {
-                if (cams.size > 1) KeyHint(if (rows > 1) "◀ ▶ ▲ ▼" else "◀ ▶", "Choose sound")
+                if (cams.size > 1) KeyHint(if (rows > 1) "◀ ▶ ▲ ▼" else "◀ ▶", "Choose sound, or retry a camera")
                 KeyHint("OK", "Full screen")
                 KeyHint("Back", "Cameras")
             } else {
@@ -263,7 +271,10 @@ fun CycleCameras(cams: List<Cam>) {
             // The sub stream: the next camera must already be playing for a switch to show it at once, and two main
             // streams together (a C510's is 2K) are more than a TV box or the camera may manage. For a few seconds full
             // screen the sub stream is enough; to watch one closely, open it from the cameras
-            for (i in listOf(next, index).distinct()) key(cams[i].getStreamUrl(false)) {
+            // Held, only the one shown plays: a hold can last all night. Cycling, the one before plays too, so ◀ is as
+            // quick as ▶; with three cameras or fewer, none is ever stopped and started again at a switch
+            val previous = (index - 1 + cams.size) % cams.size
+            for (i in (if (isHeld) listOf(index) else listOf(previous, next, index)).distinct()) key(cams[i].getStreamUrl(false)) {
                 val isShown = i == index
                 LiveVideo(
                     // the next one in a dot, unseen: an opaque video view isn't hidden by a see-through layer, and

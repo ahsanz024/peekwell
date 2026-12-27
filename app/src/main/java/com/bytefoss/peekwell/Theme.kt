@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.media3.common.VideoSize
+import androidx.media3.common.C
+import androidx.media3.common.Tracks
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -256,7 +258,7 @@ fun StatusLabel(text: String, dotColor: Color, modifier: Modifier = Modifier, is
 @Composable
 fun LiveVideo(
     cam: Cam, hd: Boolean, modifier: Modifier = Modifier, surface: Boolean = false, muted: Boolean = true,
-    onPlaying: (Boolean) -> Unit = {}, onFirstFrame: () -> Unit = {},
+    onPlaying: (Boolean) -> Unit = {}, onFirstFrame: () -> Unit = {}, onHasSound: (Boolean) -> Unit = {},
     retryRequest: Int = 0, onFailed: (Boolean) -> Unit = {}, failedAction: @Composable () -> Unit = {},
     isPaused: Boolean = false, isFitted: Boolean = false, videoLayer: GraphicsLayerScope.() -> Unit = {},
 ) {
@@ -327,6 +329,10 @@ fun LiveVideo(
                         // the stream stalled mid-way: Wi-Fi or the camera; Live tries again on its own
                         override fun onPlaybackStateChanged(state: Int) {
                             if (state == Player.STATE_BUFFERING && waitingText == null) waitingText = "Reconnecting…"
+                        }
+
+                        override fun onTracksChanged(tracks: Tracks) {
+                            if (!tracks.isEmpty) onHasSound(tracks.containsType(C.TRACK_TYPE_AUDIO))
                         }
 
                         override fun onVideoSizeChanged(size: VideoSize) {

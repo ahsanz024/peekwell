@@ -36,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -101,14 +100,14 @@ private fun Viewer(cams: List<Cam>, start: Int, openMode: String) {
             val isFromAll = openMode == PlayerActivity.MODE_ALL
             // registered before Player's own, so Back while zoomed in still shows the whole picture first
             BackHandler(enabled = isFromAll) { mode = PlayerActivity.MODE_ALL }
-            key(chosen) { Player(cams, chosen, backAction = if (isFromAll) "All cameras" else "Cameras") }
+            // the camera shown is the chosen one: one switched to here with ◀ ▶ is still chosen back in All cameras
+            Player(cams, chosen, backAction = if (isFromAll) "All cameras" else "Cameras", onIndexChange = { chosen = it })
         }
     }
 }
 
 @Composable
-private fun Player(cams: List<Cam>, start: Int, backAction: String) {
-    var index by rememberSaveable { mutableIntStateOf(start) }
+private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChange: (Int) -> Unit) {
     val cam = cams[index]
     // the stream plays only while the screen is started, as the grid's does
     val started by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -201,7 +200,7 @@ private fun Player(cams: List<Cam>, start: Int, backAction: String) {
                     else -> 0
                 }
                 if (step == 0 || cams.size < 2) return@onKeyEvent false
-                if (isDown) index = (index + step + cams.size) % cams.size
+                if (isDown) onIndexChange((index + step + cams.size) % cams.size)
                 true
             }
             // a phone: pinch zooms and a drag moves round the zoomed picture; a double tap zooms in on where it's
