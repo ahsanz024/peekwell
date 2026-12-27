@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.media3.common.VideoSize
@@ -140,12 +141,33 @@ internal val AppColors = darkColorScheme(
 
 /** Material 3 Expressive: its shapes and type, the app's colour scheme (AppColors), and the expressive (springy) motion. */
 @Composable
-fun CamTheme(content: @Composable () -> Unit) {
+fun CamTheme(isFitted: Boolean = true, content: @Composable () -> Unit) {
     MaterialExpressiveTheme(colorScheme = AppColors, motionScheme = MotionScheme.expressive()) {
         // No 48 dp touch target round small controls on a TV: it has no touch screen, and the invisible margin would
         // put the focus ring further from a button above and below than at its sides. A phone keeps it, for fingers
-        if (isTv()) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content)
-        else content()
+        val sized: @Composable () -> Unit =
+            if (isTv()) { { CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content) } }
+            else content
+        if (isFitted) FittedToScreen(sized) else sized()
+    }
+}
+
+/**
+ * Fit to screen, for a TV that crops the edges of its picture (overscan): the share of the screen's width and
+ * height left black at each edge. Every page reads it, so a change in Settings shows at once.
+ */
+object ScreenFit {
+    var percent by mutableIntStateOf(-1)
+}
+
+/** The page, drawn ScreenFit's share in from each edge of the screen, on black. The same layout at 0, so nothing restarts when it changes. */
+@Composable
+private fun FittedToScreen(content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    if (ScreenFit.percent < 0) ScreenFit.percent = Cam.getScreenInset(ctx)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val share = ScreenFit.percent.coerceAtLeast(0) / 100f
+        Box(Modifier.fillMaxSize().padding(horizontal = maxWidth * share, vertical = maxHeight * share)) { content() }
     }
 }
 

@@ -125,9 +125,10 @@ class Overlay(private val ctx: Context) {
         val widthPercent = when (alertSize) { "small" -> 22; "large" -> 40; else -> 30 } * (if (isUpright) 2 else 1)
         val cardWidth = displayMetrics.widthPixels * widthPercent / 100
         val cardHeight = cardWidth * 9 / 16
-        // Android TV's safe area: 5% in from each edge, as some TVs crop the picture (overscan)
-        val margin = displayMetrics.widthPixels / 20
-        val verticalMargin = displayMetrics.heightPixels / 20
+        // Android TV's safe area: 5% in from each edge, as some TVs crop the picture (overscan), plus Fit to screen
+        val inset = 5 + Cam.getScreenInset(ctx)
+        val margin = displayMetrics.widthPixels * inset / 100
+        val verticalMargin = displayMetrics.heightPixels * inset / 100
         val isNamed = Cam.loadCameras(ctx).size > 1 // the camera's name only helps with more than one
         val isLabelShown = Cam.isLabelShown(ctx)
         val isTimerShown = Cam.isTimerShown(ctx)
@@ -139,7 +140,7 @@ class Overlay(private val ctx: Context) {
         view.setViewTreeLifecycleOwner(windowOwner)
         view.setViewTreeSavedStateRegistryOwner(windowOwner)
         view.setContent {
-            CamTheme {
+            CamTheme(isFitted = false) {
                 val density = LocalDensity.current
                 val motion = MaterialTheme.motionScheme
                 // The window reaches the screen's side edge, so a card slides in from beyond it uncut
