@@ -34,7 +34,9 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".PlayerActivity" android:exported="false" />
+        <!-- its own task when the home-screen widget opens it (CameraWidget), so that clears none of the app's screens -->
+        <activity android:name=".PlayerActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.viewer" />
         <activity android:name=".SetupActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />

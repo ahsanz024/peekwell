@@ -20,9 +20,8 @@ import java.util.Date
  * video. Drawn again whenever the cameras, Motion alerts or the pause change (update), and when a pause runs out.
  */
 class CameraWidget : AppWidgetProvider() {
-    override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) {
-        for (id in ids) draw(ctx, manager, id)
-    }
+    // also after a reboot or a widget newly placed: both need the pause-end alarm set again, as update does
+    override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) = update(ctx)
 
     override fun onAppWidgetOptionsChanged(ctx: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
         draw(ctx, manager, id)
@@ -57,9 +56,19 @@ class CameraWidget : AppWidgetProvider() {
         private fun broadcast(ctx: Context, action: String): PendingIntent = PendingIntent.getBroadcast(ctx, action.hashCode(),
             Intent(ctx, CameraWidget::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        private fun open(ctx: Context, request: Int, intent: Intent, flags: Int = PendingIntent.FLAG_IMMUTABLE): PendingIntent =
+        /**
+         * Live view, in a task of its own (PlayerActivity's taskAffinity): starting it afresh clears only the widget's
+         * own earlier view, never the app's task with a camera half edited or a setup being sent.
+         */
+        private fun openViewer(ctx: Context, request: Int, intent: Intent, flags: Int = PendingIntent.FLAG_IMMUTABLE): PendingIntent =
             PendingIntent.getActivity(ctx, request, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or flags)
+
+        /** The app as the user left it, as its launcher icon opens it. */
+        private fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(ctx, 0,
+            Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         private fun draw(ctx: Context, manager: AppWidgetManager, id: Int) {
             val cams = Cam.loadCameras(ctx)
@@ -75,15 +84,15 @@ class CameraWidget : AppWidgetProvider() {
                 pausedUntil > 0 -> "Paused until $pausedTime"
                 else -> "${cams.size} camera${if (cams.size == 1) "" else "s"}"
             })
-            views.setOnClickPendingIntent(R.id.widget_title, open(ctx, 0, Intent(ctx, MainActivity::class.java)))
-            views.setOnClickPendingIntent(R.id.widget_empty, open(ctx, 0, Intent(ctx, MainActivity::class.java)))
+            views.setOnClickPendingIntent(R.id.widget_title, openApp(ctx))
+            views.setOnClickPendingIntent(R.id.widget_empty, openApp(ctx))
 
             // the buttons: All cameras and Cycle open those views; the third pauses, or resumes, every camera's alerts
             views.setViewVisibility(R.id.widget_buttons, if (hasCameras) View.VISIBLE else View.GONE)
             views.setOnClickPendingIntent(R.id.widget_all,
-                open(ctx, 1, Intent(ctx, PlayerActivity::class.java).putExtra("mode", PlayerActivity.MODE_ALL)))
+                openViewer(ctx, 1, Intent(ctx, PlayerActivity::class.java).putExtra("mode", PlayerActivity.MODE_ALL)))
             views.setOnClickPendingIntent(R.id.widget_cycle,
-                open(ctx, 2, Intent(ctx, PlayerActivity::class.java).putExtra("mode", PlayerActivity.MODE_CYCLE)))
+                openViewer(ctx, 2, Intent(ctx, PlayerActivity::class.java).putExtra("mode", PlayerActivity.MODE_CYCLE)))
             views.setViewVisibility(R.id.widget_pause, if (isAlertsOn) View.VISIBLE else View.GONE)
             views.setOnClickPendingIntent(R.id.widget_pause, broadcast(ctx, ACTION_PAUSE))
             views.setImageViewResource(R.id.widget_pause_icon, if (pausedUntil > 0) R.drawable.ic_alerts else R.drawable.ic_alerts_off)
@@ -99,7 +108,7 @@ class CameraWidget : AppWidgetProvider() {
 
             // a row per camera, opening it full screen; one paused from the grid says so, by a word or, narrow, an icon
             views.setPendingIntentTemplate(R.id.widget_list,
-                open(ctx, 3, Intent(ctx, PlayerActivity::class.java), PendingIntent.FLAG_MUTABLE))
+                openViewer(ctx, 3, Intent(ctx, PlayerActivity::class.java), PendingIntent.FLAG_MUTABLE))
             val rows = RemoteViewsCompat.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
             cams.forEachIndexed { i, cam ->
                 val row = RemoteViews(ctx.packageName, R.layout.widget_camera_row)
@@ -108,7 +117,7 @@ class CameraWidget : AppWidgetProvider() {
                 row.setViewVisibility(R.id.widget_row_paused, if (cam.isPaused && !isWide) View.VISIBLE else View.GONE)
                 row.setContentDescription(R.id.widget_row, cam.name + if (cam.isPaused) ", paused" else "")
                 row.setOnClickFillInIntent(R.id.widget_row, Intent().putExtra("i", i).putExtra("mode", PlayerActivity.MODE_SINGLE))
-                rows.addItem((cam.host + "\n" + cam.name).hashCode().toLong(), row)
+                rows.addItem(i.toLong(), row) // by place: every change draws all rows again, and two cameras can share a name
             }
             RemoteViewsCompat.setRemoteAdapter(ctx, views, id, R.id.widget_list, rows.build())
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
