@@ -184,6 +184,16 @@ public class SetupTransferTest {
     }
 
     @Test
+    public void namesAreAnnouncedPlain() {
+        // Android 14 never announced "Abu's Room TV" on the network
+        assertEquals("Abus Room TV", SetupNetwork.plainName("Abu's Room TV", "Chromecast"));
+        assertEquals("Ahsans S23", SetupNetwork.plainName("Ahsan’s S23+", "SM-S916B"));
+        assertEquals("SM-S916B", SetupNetwork.plainName("غرفة", "SM-S916B"));
+        assertEquals("Peekwell", SetupNetwork.plainName("", "!!"));
+        assertEquals(40, SetupNetwork.plainName("A very long name for a television in the living room", "x").length());
+    }
+
+    @Test
     public void codeShowsInTwoHalves() {
         assertEquals("012 345", SetupTransfer.formatCode("012345"));
     }
