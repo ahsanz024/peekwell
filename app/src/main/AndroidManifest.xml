@@ -40,7 +40,9 @@
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".ReportActivity" android:exported="false" />
         <activity android:name=".LicensesActivity" android:exported="false" />
-        <activity android:name=".TransferActivity" android:exported="false" />
+        <!-- turning a phone mid-transfer redraws the screen rather than starting it again, dropping the connection -->
+        <activity android:name=".TransferActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
         <!-- Runs only while the user has Motion alerts on: it long-polls the cameras' ONVIF events on the LAN. -->
         <service android:name=".MotionService" android:exported="false"

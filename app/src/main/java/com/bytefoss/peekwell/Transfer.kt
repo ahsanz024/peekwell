@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -93,15 +94,20 @@ object SetupNetwork {
         Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
     /** Says on the network that [name] waits for a setup on [port], until stopped. */
-    class Advertiser(ctx: Context, private val name: String, private val port: Int) {
+    class Advertiser(ctx: Context, private val name: String, private val port: Int, private val onFailed: () -> Unit) {
         private val nsd = ctx.getSystemService(NsdManager::class.java)
+        private val main = Handler(Looper.getMainLooper())
         private var listener: NsdManager.RegistrationListener? = null
 
         fun start() {
             val info = NsdServiceInfo().apply { serviceName = name; serviceType = SERVICE_TYPE; port = this@Advertiser.port }
             listener = object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(info: NsdServiceInfo) { Log.d(TAG, "waiting for a setup as ${info.serviceName}") }
-                override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) { Log.w(TAG, "couldn't announce: $code") }
+                override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {
+                    Log.w(TAG, "couldn't announce: $code")
+                    listener = null
+                    main.post(onFailed)
+                }
                 override fun onServiceUnregistered(info: NsdServiceInfo) {}
                 override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
             }.also { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, it) }
@@ -114,7 +120,7 @@ object SetupNetwork {
     }
 
     /** Finds the devices waiting for a setup, telling [onChange] on the main thread each time the list changes. */
-    class Finder(ctx: Context, private val onChange: (List<FoundDevice>) -> Unit) {
+    class Finder(ctx: Context, private val onChange: (List<FoundDevice>) -> Unit, private val onFailed: () -> Unit) {
         private val nsd = ctx.getSystemService(NsdManager::class.java)
         private val main = Handler(Looper.getMainLooper())
         private val found = LinkedHashMap<String, FoundDevice>()
@@ -129,11 +135,18 @@ object SetupNetwork {
             }.let {}
             override fun onDiscoveryStarted(type: String) {}
             override fun onDiscoveryStopped(type: String) {}
-            override fun onStartDiscoveryFailed(type: String, code: Int) { Log.w(TAG, "couldn't look for devices: $code") }
+            override fun onStartDiscoveryFailed(type: String, code: Int) {
+                Log.w(TAG, "couldn't look for devices: $code")
+                main.post(onFailed)
+            }
             override fun onStopDiscoveryFailed(type: String, code: Int) {}
         }
 
-        fun start() = nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
+        /** Starts looking; again after it failed. */
+        fun start() {
+            isStopped = false
+            nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
+        }
 
         fun stop() {
             isStopped = true
@@ -170,7 +183,7 @@ object SetupNetwork {
 private const val WAIT_MS = 180_000
 
 private sealed interface GetState {
-    data class Waiting(val problem: String? = null) : GetState
+    data class Waiting(val problem: String? = null, val canRetry: Boolean = false) : GetState
     data class Comparing(val code: String, val fromName: String) : GetState
     class Ready(val setup: SetupTransfer.Setup, val code: String) : GetState
     data class Done(val cameras: Int) : GetState
@@ -197,7 +210,9 @@ private fun GetSetup(onFinished: () -> Unit) {
             state = GetState.Waiting("Can't wait for a setup on this network: ${e.message}")
             return@LaunchedEffect
         }
-        advertiser.value = SetupNetwork.Advertiser(ctx, name, server.localPort).also { it.start() }
+        advertiser.value = SetupNetwork.Advertiser(ctx, name, server.localPort) {
+            if (state is GetState.Waiting) state = GetState.Waiting("This device can't be found on this network. Check it's on the same Wi-Fi as the other one, then try again.", canRetry = true)
+        }.also { it.start() }
         // one sender at a time; one that fails or is cancelled leaves this waiting for the next
         while (isActive) {
             val socket = try {
@@ -230,7 +245,15 @@ private fun GetSetup(onFinished: () -> Unit) {
             Highlight(name)
             Body("Both devices need to be on the same Wi-Fi. This screen waits until the setup arrives.")
             shown.problem?.let { Problem(it) }
-            Waiting()
+            if (shown.canRetry) {
+                FilledTonalButton(
+                    { state = GetState.Waiting(); advertiser.value?.start() },
+                    modifier = Modifier.padding(top = 16.dp).focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes(),
+                ) { Text("Try again") }
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            } else {
+                Waiting()
+            }
         }
         is GetState.Comparing -> {
             Body("${shown.fromName} wants to send its setup. Check that it shows this code:")
@@ -243,45 +266,66 @@ private fun GetSetup(onFinished: () -> Unit) {
             val current = remember { Cam.loadCameras(ctx) }
             val names = setup.cameraNames
             Body("${setup.fromName.ifEmpty { "The other device" }} sent " +
-                (if (names.isEmpty()) "its settings" else "${names.size} camera${if (names.size == 1) "" else "s"} (${names.joinToString(", ")}), their logins and its settings") +
-                ". Code ${SetupTransfer.formatCode(shown.code)}.")
+                (if (names.isEmpty()) "its settings" else "${names.size} camera${if (names.size == 1) "" else "s"} (${names.joinToString(", ")}), their logins and its settings") + ".")
+            // the codes compared here too: a setup is used only from the device whose code matched
+            var isCodeConfirmed by remember { mutableStateOf(false) }
             fun use(replace: Boolean) {
                 val prefs = Cam.getSettings(ctx)
                 SetupTransfer.writeSettings(prefs, SetupTransfer.mergeSettings(prefs.all, setup, replace))
                 MotionService.syncService(ctx, true)
                 state = GetState.Done(Cam.loadCameras(ctx).size)
             }
-            Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (current.isEmpty()) {
-                    Button({ use(replace = true) }, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
-                        Text("Use this setup")
+            if (!isCodeConfirmed) {
+                Body("Did ${setup.fromName.ifEmpty { "the other device" }} show this code?")
+                Highlight(SetupTransfer.formatCode(shown.code))
+                Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Button({ isCodeConfirmed = true }, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
+                        Text("Yes, it matches")
                     }
-                } else {
-                    Button({ use(replace = true) }, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
-                        Text("Replace everything here")
-                    }
-                    FilledTonalButton({ use(replace = false) }, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
-                        Text("Add new cameras only")
+                    FilledTonalButton(onFinished, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
+                        Text("No, don't use it")
                     }
                 }
-                FilledTonalButton(onFinished, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            } else {
+                Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (current.isEmpty()) {
+                        Button({ use(replace = true) }, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
+                            Text("Use this setup")
+                        }
+                    } else {
+                        Button({ use(replace = true) }, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
+                            Text("Replace everything here")
+                        }
+                        FilledTonalButton({ use(replace = false) }, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
+                            Text("Add new cameras only")
+                        }
+                    }
+                    FilledTonalButton(onFinished, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                }
+                if (current.isNotEmpty()) {
+                    Body("This device has ${current.size} camera${if (current.size == 1) "" else "s"}. Replace makes it a copy of " +
+                        "the other device. Add keeps them and this device's settings, and adds the cameras it doesn't have.")
+                }
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             }
-            if (current.isNotEmpty()) {
-                Body("This device has ${current.size} camera${if (current.size == 1) "" else "s"}. Replace makes it a copy of " +
-                    "the other device. Add keeps them and this device's settings, and adds the cameras it doesn't have.")
-            }
-            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         }
         is GetState.Done -> {
+            // read again on coming back from Android's setting, where Allow pop-ups goes
+            var canPopUp by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+            LifecycleResumeEffect(Unit) {
+                canPopUp = Settings.canDrawOverlays(ctx)
+                onPauseOrDispose {}
+            }
             Body("Peekwell is set up here with ${shown.cameras} camera${if (shown.cameras == 1) "" else "s"}.")
-            if (Cam.isAlertsOn(ctx) && !Settings.canDrawOverlays(ctx)) {
+            if (Cam.isAlertsOn(ctx) && !canPopUp) {
                 Body("Motion alerts are on: allow Peekwell to show its pop-ups over other apps, or they won't appear.")
             }
             Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Button(onFinished, modifier = Modifier.focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
                     Text("See the cameras")
                 }
-                if (Cam.isAlertsOn(ctx) && !Settings.canDrawOverlays(ctx)) {
+                if (Cam.isAlertsOn(ctx) && !canPopUp) {
                     FilledTonalButton({ askOverlayPermission(ctx) }, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes()) {
                         Text("Allow pop-ups")
                     }
@@ -295,9 +339,11 @@ private fun GetSetup(onFinished: () -> Unit) {
 private sealed interface SendState {
     data class Choosing(val problem: String? = null) : SendState
     data class Connecting(val toName: String) : SendState
-    class Comparing(val socket: Socket, val session: SetupTransfer.Session, val toName: String) : SendState
+    class Comparing(val socket: Socket, val session: SetupTransfer.Session, val toName: String) : SendState {
+        var isHandedOff = false // to send(), which closes it when done
+    }
     data class Sending(val toName: String) : SendState
-    data class Sent(val toName: String) : SendState
+    data class Sent(val toName: String, val code: String) : SendState
 }
 
 /** The device with the cameras: lists the devices waiting, and sends once the codes match. */
@@ -309,18 +355,21 @@ private fun SendSetup() {
     val scope = rememberCoroutineScope()
     var devices by remember { mutableStateOf(emptyList<FoundDevice>()) }
     var state by remember { mutableStateOf<SendState>(SendState.Choosing()) }
+    var isSearchFailed by remember { mutableStateOf(false) }
+    val finder = remember { SetupNetwork.Finder(ctx, { devices = it }, { isSearchFailed = true }) }
     DisposableEffect(Unit) {
-        val finder = SetupNetwork.Finder(ctx) { devices = it }
         finder.start()
         onDispose { finder.stop() }
     }
     // a connection waiting for the codes to be compared ends with the screen
     val comparing = state as? SendState.Comparing
-    DisposableEffect(comparing) { onDispose { comparing?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.socket.close() } } } } }
+    DisposableEffect(comparing) {
+        onDispose { comparing?.takeIf { !it.isHandedOff }?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.socket.close() } } } }
+    }
     fun connect(device: FoundDevice) {
         state = SendState.Connecting(device.name)
+        val socket = Socket()
         scope.launch {
-            val socket = Socket()
             try {
                 val (session, toName) = withContext(Dispatchers.IO) {
                     socket.connect(InetSocketAddress(device.host, device.port), 10_000)
@@ -332,9 +381,13 @@ private fun SendSetup() {
                 withContext(Dispatchers.IO) { runCatching { socket.close() } }
                 state = SendState.Choosing("Couldn't reach ${device.name}: ${e.message ?: "no answer"}")
             }
+        }.invokeOnCompletion { cause ->
+            // the screen went while connecting: stop trying now rather than at the timeout
+            if (cause != null) Thread { runCatching { socket.close() } }.start()
         }
     }
     fun send(shown: SendState.Comparing) {
+        shown.isHandedOff = true
         state = SendState.Sending(shown.toName)
         scope.launch {
             try {
@@ -342,7 +395,7 @@ private fun SendSetup() {
                     val setup = SetupTransfer.exportSetup(Cam.getSettings(ctx).all, name)
                     SetupTransfer.sendSetup(shown.socket, shown.session, setup)
                 }
-                state = SendState.Sent(shown.toName)
+                state = SendState.Sent(shown.toName, shown.session.code)
             } catch (e: IOException) {
                 state = SendState.Choosing("Not sent to ${shown.toName}: ${e.message ?: "it stopped answering"}")
             } finally {
@@ -357,7 +410,14 @@ private fun SendSetup() {
             Body("Sends your cameras, their logins and your settings to another device on this Wi-Fi. On it, open Peekwell's " +
                 "Settings and choose Get setup from another device (or Copy from another device on its welcome screen).")
             shown.problem?.let { Problem(it) }
-            if (devices.isEmpty()) {
+            if (isSearchFailed) {
+                Problem("Can't look for devices on this network. Check this device is on the Wi-Fi, then try again.")
+                FilledTonalButton(
+                    { isSearchFailed = false; finder.start() },
+                    modifier = Modifier.padding(top = 16.dp).focusRequester(focus).focusIndicator(CircleShape), shapes = ButtonDefaults.shapes(),
+                ) { Text("Try again") }
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            } else if (devices.isEmpty()) {
                 Body("Looking for devices waiting for a setup…")
                 Waiting()
             } else {
@@ -398,7 +458,8 @@ private fun SendSetup() {
             Waiting()
         }
         is SendState.Sent -> {
-            Body("Sent to ${shown.toName}. Finish on that device: it asks how to use the setup.")
+            Body("Sent to ${shown.toName}. Finish on that device: it asks whether it shows this code too, then how to use the setup.")
+            Highlight(SetupTransfer.formatCode(shown.code))
             Button({ activity?.finish() }, modifier = Modifier.padding(top = 24.dp).focusRequester(focus).focusIndicator(CircleShape),
                 shapes = ButtonDefaults.shapes()) { Text("Done") }
             LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
