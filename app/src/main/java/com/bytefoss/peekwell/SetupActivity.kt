@@ -81,6 +81,8 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.MutableState
@@ -88,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1227,16 +1230,20 @@ private fun Modifier.repeatOnHold(onStep: () -> Unit): Modifier = composed {
 /** A single choice as a connected Material 3 Expressive button group. */
 @Composable
 private fun Connected(options: List<Pair<String, String>>, selected: MutableState<String>, onPick: (String) -> Unit) {
-    // onto a second line on a phone held upright, rather than squeezing each option until its words break ("8 hour s")
+    // onto a second line on a phone held upright, rather than squeezing each option until its words break ("8 hour s");
+    // once the options sit on more than one line, each is its own round button, as joined ends no longer meet
+    val lineTops = remember { mutableStateMapOf<Int, Float>() }
+    val isWrapped = lineTops.values.distinct().size > 1
     FlowRow(
         Modifier.padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEachIndexed { i, (value, text) ->
-            val shapes: ToggleButtonShapes = when (i) {
-                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+            val shapes: ToggleButtonShapes = when {
+                isWrapped -> ButtonGroupDefaults.connectedLeadingButtonShapes().checkedShape.let { ToggleButtonShapes(it, it, it) }
+                i == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                i == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
             }
             val isChecked = selected.value == value
@@ -1244,7 +1251,8 @@ private fun Connected(options: List<Pair<String, String>>, selected: MutableStat
                 isChecked, { if (it) { selected.value = value; onPick(value) } },
                 // the ring follows the button's own shape, which rounds fully once it's chosen; Left and Right stop at
                 // the group's ends rather than jumping to whatever is nearest
-                Modifier.focusIndicator(if (isChecked) shapes.checkedShape else shapes.shape, isInside = true)
+                Modifier.onGloballyPositioned { lineTops[i] = it.positionInParent().y }
+                    .focusIndicator(if (isChecked) shapes.checkedShape else shapes.shape, isInside = true)
                     .focusProperties {
                         if (i == 0) left = FocusRequester.Cancel
                         if (i == options.lastIndex) right = FocusRequester.Cancel
