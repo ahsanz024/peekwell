@@ -288,6 +288,7 @@ private fun GetSetup(onFinished: () -> Unit) {
                 val prefs = Cam.getSettings(ctx)
                 SetupTransfer.writeSettings(prefs, SetupTransfer.mergeSettings(prefs.all, setup, replace))
                 MotionService.syncService(ctx, true)
+                CameraWidget.update(ctx)
                 state = GetState.Done(Cam.loadCameras(ctx).size)
             }
             if (!isCodeConfirmed) {

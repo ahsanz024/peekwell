@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A camera on the home-screen widget: a tap opens it full screen. One paused from the grid says "Paused", or, on a
+     narrow widget where the word would squeeze its name, shows a bell crossed out -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_row"
+    android:layout_width="match_parent"
+    android:layout_height="44dp"
+    android:background="@drawable/widget_row"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp">
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:src="@drawable/ic_videocam"
+        android:tint="#FF8CD5B4"
+        android:importantForAccessibility="no" />
+    <TextView
+        android:id="@+id/widget_row_name"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="10dp"
+        android:textColor="#FFDEE4DE"
+        android:textSize="15sp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+    <TextView
+        android:id="@+id/widget_row_state"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:textColor="#FFBFC9C2"
+        android:textSize="13sp"
+        android:maxLines="1" />
+    <ImageView
+        android:id="@+id/widget_row_paused"
+        android:layout_width="16dp"
+        android:layout_height="16dp"
+        android:layout_marginStart="6dp"
+        android:src="@drawable/ic_alerts_off"
+        android:tint="#FFBFC9C2"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+</LinearLayout>
