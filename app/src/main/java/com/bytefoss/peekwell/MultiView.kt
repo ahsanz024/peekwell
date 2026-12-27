@@ -3,7 +3,6 @@
 package com.bytefoss.peekwell
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,7 +28,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -56,6 +57,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import android.os.SystemClock
 
 /** How several 16:9 pictures share a screen: as many columns as make each picture largest. */
 object MultiLayout {
@@ -184,8 +187,8 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
 }
 
 /**
- * One camera at a time, full screen, each for a few seconds (3 or 5, set in Settings), round and round. The next
- * camera is already playing out of sight, so a switch shows it at once rather than after it connects. OK holds the
+ * One camera at a time, full screen, each for a few seconds (3 or 5, set in Settings), round and round, on the sub
+ * stream. The next camera is already playing out of sight, so a switch shows it at once rather than after it connects. OK holds the
  * camera on screen and resumes; Left and Right go back or on at once.
  */
 @Composable
@@ -200,12 +203,20 @@ fun CycleCameras(cams: List<Cam>) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var isHeld by rememberSaveable { mutableStateOf(false) }
     val next = (index + 1) % cams.size
-    // how far through this camera's turn: a thin bar along the bottom fills up to the switch
-    val turn = remember { Animatable(0f) }
+    // How far through this camera's turn, 0 to 1: a thin bar along the bottom fills up to the switch. The turn is
+    // timed by the clock, not an animation: with the TV's animations off an animation ends at once, and every camera
+    // would flash past. The bar reads it only while drawing, so its filling redraws the bar, not the screen
+    var turn by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(index, isHeld, started) {
-        turn.snapTo(0f)
+        turn = 0f
         if (isHeld || cams.size < 2 || !started.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
-        turn.animateTo(1f, tween(seconds * 1000, easing = LinearEasing))
+        val turnMs = seconds * 1000L
+        val startedAt = SystemClock.uptimeMillis()
+        val bar = launch {
+            while (true) withFrameMillis { turn = ((SystemClock.uptimeMillis() - startedAt) / turnMs.toFloat()).coerceAtMost(1f) }
+        }
+        delay(turnMs)
+        bar.cancel()
         index = next
     }
     var hintRequest by remember { mutableIntStateOf(0) }
@@ -238,12 +249,15 @@ fun CycleCameras(cams: List<Cam>) {
         if (started.isAtLeast(Lifecycle.State.STARTED)) {
             // the shown camera drawn last, over the next one, which plays silent and unseen; keyed by camera, so
             // each keeps its stream as it moves from next to shown
-            for (i in listOf(next, index).distinct()) key(cams[i].getStreamUrl(true)) {
+            // The sub stream: the next camera must already be playing for a switch to show it at once, and two main
+            // streams together (a C510's is 2K) are more than a TV box or the camera may manage. For a few seconds full
+            // screen the sub stream is enough; to watch one closely, open it from the cameras
+            for (i in listOf(next, index).distinct()) key(cams[i].getStreamUrl(false)) {
                 val isShown = i == index
                 LiveVideo(
                     // the next one in a dot, unseen: an opaque video view isn't hidden by a see-through layer, and
                     // covered what's shown, its loader included. It keeps playing, and fills the screen on its turn
-                    cams[i], hd = true,
+                    cams[i], hd = false,
                     (if (isShown) Modifier.fillMaxSize() else Modifier.size(1.dp)).zIndex(if (isShown) 1f else 0f).alpha(if (isShown) 1f else 0f),
                     muted = !isShown, isFitted = true,
                 )
@@ -258,7 +272,8 @@ fun CycleCameras(cams: List<Cam>) {
         )
         if (cams.size > 1 && !isHeld) {
             Box(Modifier.align(Alignment.BottomStart).zIndex(2f).fillMaxWidth().height(4.dp)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(turn.value).background(MaterialTheme.colorScheme.primary))
+                val barColor = MaterialTheme.colorScheme.primary
+                Box(Modifier.fillMaxSize().drawBehind { drawRect(barColor, size = size.copy(width = size.width * turn)) })
             }
         }
         Row(

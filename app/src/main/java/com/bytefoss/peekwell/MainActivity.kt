@@ -235,9 +235,11 @@ private fun Grid() {
         Row(Modifier.fillMaxWidth().padding(top = if (isCompactWidth()) 8.dp else 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.logo), "Peekwell", Modifier.height(44.dp))
             Spacer(Modifier.weight(1f))
-            // with two cameras or more: every camera on screen at once, or each in turn
+            // with two cameras or more: every camera on screen at once, or each in turn. On a phone held upright the
+            // header's buttons are icons alone, Settings too, or they don't fit beside the logo
+            val isIconsOnly = cams.size >= 2 && isCompactWidth()
             if (cams.size >= 2) {
-                val isCompact = isCompactWidth()
+                val isCompact = isIconsOnly
                 listOf(
                     Triple(PlayerActivity.MODE_ALL, R.drawable.ic_grid_view, "All cameras") to "See every camera at once",
                     Triple(PlayerActivity.MODE_CYCLE, R.drawable.ic_cycle, "Cycle") to "Show each camera in turn",
@@ -266,10 +268,13 @@ private fun Grid() {
                 modifier = Modifier.focusProperties { canFocus = movingIndex == null && menuIndex == null }
                     .focusIndicator(CircleShape).onFocusChanged { isSettingsFocused = it.hasFocus },
                 shapes = ButtonDefaults.shapes(),
+                contentPadding = if (isIconsOnly) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ContentPadding,
             ) {
-                Icon(painterResource(R.drawable.ic_settings), null, Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("Settings")
+                Icon(painterResource(R.drawable.ic_settings), if (isIconsOnly) "Settings" else null, Modifier.size(ButtonDefaults.IconSize))
+                if (!isIconsOnly) {
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text("Settings")
+                }
             }
         }
         // blank (but still a line tall, so the header doesn't jump) until there's a camera to count
