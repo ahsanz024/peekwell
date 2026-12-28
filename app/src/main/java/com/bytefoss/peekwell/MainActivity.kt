@@ -120,6 +120,14 @@ private fun Grid() {
         }
     }
     val allPausedUntil = remember(pauseCheckedAt) { Cam.getPausedUntil(ctx) }
+    // a new version on GitHub: looked for now and each hour the app stays open (Updater asks GitHub twice a day at most)
+    val update by Updater.status(ctx)
+    LaunchedEffect(Unit) {
+        while (true) {
+            withContext(Dispatchers.IO) { Updater.check(ctx) }
+            delay(60 * 60_000L)
+        }
+    }
     // back from the camera's settings or full screen: reload, and (re)start alerts as the settings say
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         cams = Cam.loadCameras(ctx)
@@ -262,6 +270,8 @@ private fun Grid() {
                     }
                 }
             }
+            if (!isCompactWidth()) UpdateButton(update, Modifier.padding(end = 16.dp)
+                .focusProperties { canFocus = movingIndex == null && menuIndex == null }) { scope.launch(Dispatchers.IO) { Updater.install(ctx, it) } }
             // the settings for every camera; Up from the top row of tiles reaches it
             FilledTonalButton(
                 onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) },
@@ -289,6 +299,8 @@ private fun Grid() {
             sub, Modifier.padding(top = 4.dp, bottom = 4.dp),
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // on a phone held upright the header has no room left for it: a row of its own, under the line above
+        if (isCompactWidth()) UpdateButton(update, Modifier.padding(bottom = 8.dp)) { scope.launch(Dispatchers.IO) { Updater.install(ctx, it) } }
         if (cams.isEmpty()) {
             // nothing to watch yet: one clear way to start, focused
             val addFocus = remember { FocusRequester() }
@@ -645,4 +657,30 @@ private fun MoveDialog(name: String, oldIp: String, newIp: String, onAccept: () 
         },
     )
     LaunchedEffect(Unit) { runCatching { laterFocus.requestFocus() } }
+}
+
+/**
+ * A new version on GitHub (Updater): one press downloads it and asks Android to install it; the label follows how far
+ * it got. Nothing while there's none.
+ */
+@Composable
+private fun UpdateButton(status: Updater.Status, modifier: Modifier, onInstall: (Updater.Release) -> Unit) {
+    val (release, label) = when (status) {
+        is Updater.Status.Available -> status.release to "Update to ${status.release.version}"
+        is Updater.Status.Failed -> (status.release ?: return) to "Update to ${status.release.version}"
+        is Updater.Status.Downloading -> status.release to "Downloading ${status.percent}%"
+        is Updater.Status.Installing -> status.release to "Installing"
+        else -> return
+    }
+    FilledTonalButton(
+        onClick = { if (status is Updater.Status.Available || status is Updater.Status.Failed) onInstall(release) },
+        modifier = modifier.focusIndicator(CircleShape),
+        shapes = ButtonDefaults.shapes(),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+    ) {
+        Icon(painterResource(R.drawable.ic_update), null, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(label)
+    }
 }

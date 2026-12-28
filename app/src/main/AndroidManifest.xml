@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The motion popup over other apps. Many TVs have no Settings screen for it; see the README. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Updates from GitHub, inside the app (Updater): Android still asks the user to confirm each one -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- TV only: Google Play offers it to Android TV and Google TV devices, not phones -->
     <uses-feature android:name="android.software.leanback" android:required="true" />
@@ -64,7 +67,11 @@
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Android's installer answering an update (Updater) -->
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
     </application>
 </manifest>
