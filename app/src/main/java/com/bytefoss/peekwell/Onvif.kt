@@ -310,6 +310,9 @@ class Onvif @JvmOverloads constructor(
         private val TYPE = Regex("""\bType="([^"]*)"""")
         private val DATA = Regex("""<(?:[\w.-]+:)?Data>(.*?)</(?:[\w.-]+:)?Data>""", RegexOption.DOT_MATCHES_ALL)
 
+        /** The label of a ring the doorbell listener heard (see DoorbellListener); not something a camera sends. */
+        const val DOORBELL = "Doorbell"
+
         /** The labels we know, most important first, Motion last: a camera's choices when it was never asked. */
         @JvmStatic
         fun listLabels(): List<String> = KINDS.map { it.second } + "Motion"
@@ -320,6 +323,7 @@ class Onvif @JvmOverloads constructor(
          */
         @JvmStatic
         fun rankLabel(kind: String): Int = when (kind) {
+            DOORBELL -> -1 // someone pressed the bell: nothing a camera sees is more important
             "Motion" -> KINDS.size + 1
             else -> KINDS.indexOfFirst { it.second == kind }.let { if (it < 0) KINDS.size else it }
         }

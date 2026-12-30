@@ -80,6 +80,17 @@ class Overlay(private val ctx: Context) {
         val linger = Runnable { closeCard(this) }
     }
 
+    // the cameras with a card on screen, sliding out included (its video plays until it's gone), for other threads
+    // (DoorbellListener) to read
+    @Volatile private var showingHosts: Set<String> = emptySet()
+
+    /** Whether this camera's card is on screen, sliding in or out; safe from any thread. */
+    fun isShowing(host: String): Boolean = host in showingHosts
+
+    private fun updateShowingHosts() {
+        showingHosts = cards.map { it.cam.host }.toSet()
+    }
+
     /** Shows or keeps up this camera's card, labelled kind ("Person", "Motion", "Line crossing", ...). */
     fun show(cam: Cam, kind: String) {
         if (!Settings.canDrawOverlays(ctx)) return
@@ -96,6 +107,7 @@ class Overlay(private val ctx: Context) {
         }
         handler.removeCallbacks(card.linger)
         handler.postDelayed(card.linger, LINGER_MS)
+        updateShowingHosts()
     }
 
     /** Takes every card down: sliding out when animate, at once otherwise (the service is ending, or a test alert replaces them). */
@@ -106,6 +118,7 @@ class Overlay(private val ctx: Context) {
         }
         cards.forEach { handler.removeCallbacks(it.linger) }
         cards.clear()
+        updateShowingHosts()
         removeWindow()
     }
 
@@ -210,6 +223,7 @@ class Overlay(private val ctx: Context) {
                         LaunchedEffect(card.visible.isIdle, card.visible.currentState) {
                             if (card.visible.isIdle && !card.visible.currentState && card.closingAt > 0) {
                                 cards.remove(card)
+                                updateShowingHosts() // its video is released now: the doorbell may listen again
                                 Log.i("peekwell", "popup closed, slid out in ${SystemClock.elapsedRealtime() - card.closingAt} ms")
                                 if (cards.isEmpty()) removeWindow()
                             }

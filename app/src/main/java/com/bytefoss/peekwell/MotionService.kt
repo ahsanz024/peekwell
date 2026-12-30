@@ -25,6 +25,7 @@ class MotionService : Service() {
     // before a new one asks the camera for one (a C320WS serves one at a time).
     private val control = Executors.newSingleThreadExecutor()
     private val watchers = mutableListOf<Watcher>() // only touched on the control thread
+    private val listeners = mutableListOf<DoorbellListener>() // the same
     private var started = false
     private lateinit var overlay: Overlay
     private lateinit var announcer: Announcer
@@ -88,6 +89,21 @@ class MotionService : Service() {
             }
             if (started) return START_STICKY
         }
+        if (intent != null && intent.hasExtra("test_doorbell")) {
+            // "Test doorbell" in the camera's settings: as if its microphone had heard the chime
+            val cams = Cam.loadCameras(this)
+            val cameraIndex = intent.getIntExtra("test_doorbell", 0)
+            if (cameraIndex in cams.indices) {
+                val cam = cams[cameraIndex]
+                main.post {
+                    Log.i(TAG, "${cam.host}: test doorbell")
+                    overlay.hide(false)
+                    lastEvent.remove(cam.host)
+                    showDoorbell(cam, isTest = true)
+                }
+            }
+            if (started) return START_STICKY
+        }
         val reload = intent?.getBooleanExtra("reload", false) ?: false
         if (started) updateNotification() // the user may have answered about a moved camera
         if (started && !reload) return START_STICKY
@@ -104,6 +120,18 @@ class MotionService : Service() {
                 }
                 watchers += watcher
                 watcher.start()
+            }
+            val doorbellHosts = Cam.getDoorbellHosts(this)
+            for (cam in cams.filter { it.host in doorbellHosts }) {
+                val listener = DoorbellListener(cam) { main.post { showDoorbell(cam) } }
+                // a Tapo camera serves 2 to 4 streams at once: while this device shows the camera's pop-up, its own
+                // video takes the listener's place
+                listener.isHeld = { overlay.isShowing(cam.host) }
+                listener.onProblem = { problem ->
+                    main.post { if (problem == null) doorbellProblems.remove(cam.host) else doorbellProblems[cam.host] = problem }
+                }
+                listeners += listener
+                listener.start()
             }
         }
         // learn the stable ID of any camera without one, so it can be found again if its address changes
@@ -143,9 +171,15 @@ class MotionService : Service() {
     /** Stops every watcher and waits (up to 15 s) until each has released its pull point. */
     private fun stopWatchers() {
         for (watcher in watchers) watcher.stop()
+        for (listener in listeners) listener.stop()
         for (watcher in watchers) if (!watcher.join(15_000)) Log.w(TAG, "a watcher didn't stop in time")
+        for (listener in listeners) listener.join(5_000)
         watchers.clear()
-        main.post { alertProblems.clear() }
+        listeners.clear()
+        main.post {
+            alertProblems.clear()
+            doorbellProblems.clear()
+        }
     }
 
     /**
@@ -189,6 +223,22 @@ class MotionService : Service() {
         overlay.show(cam, shown)
     }
 
+    /**
+     * The doorbell rang near this camera: its pop-up, announced as a doorbell even in the middle of a visit, and the
+     * visit stays "Doorbell" while motion goes on (it ranks above every detection). Pause all alerts quiets motion
+     * only: someone at the door still shows. Pausing this one camera from the grid quiets it too; a test shows anyway.
+     */
+    private fun showDoorbell(cam: Cam, isTest: Boolean = false) {
+        if (!isTest && Cam.loadCameras(this).any { it.host == cam.host && it.isPaused }) {
+            Log.d(TAG, "${cam.host}: doorbell while this camera is paused, ignored")
+            return
+        }
+        lastEvent[cam.host] = SystemClock.elapsedRealtime()
+        visitKind[cam.host] = Onvif.DOORBELL
+        announcer.announce(Onvif.DOORBELL, if (cameraCount > 1) cam.name else null, Cam.getSoundNow(this))
+        overlay.show(cam, Onvif.DOORBELL)
+    }
+
     companion object {
         private const val TAG = "peekwell"
         /** A detection after this long without one is a new visit: it chimes again. */
@@ -196,6 +246,9 @@ class MotionService : Service() {
 
         /** Why alerts aren't working, per camera host, for the grid to show; main thread only. */
         @JvmField val alertProblems = mutableStateMapOf<String, String>()
+
+        /** Why listening for the doorbell isn't working, per camera host, for its settings to show; main thread only. */
+        @JvmField val doorbellProblems = mutableStateMapOf<String, String>()
 
         /** Runs the service while alerts are on and there are cameras; reload restarts it with a changed list. */
         @JvmStatic

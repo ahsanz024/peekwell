@@ -108,7 +108,7 @@ class Announcer(ctx: Context) : TextToSpeech.OnInitListener {
 
     private fun playChime(kind: String) {
         Log.i("peekwell", "chimed $kind")
-        sounds.play(if (kind == "Person") tonePerson else toneOther, 1f, 1f, 1, 0, 1f)
+        sounds.play(if (kind == "Person" || kind == Onvif.DOORBELL) tonePerson else toneOther, 1f, 1f, 1, 0, 1f)
     }
 
     companion object {
@@ -129,7 +129,11 @@ class Announcer(ctx: Context) : TextToSpeech.OnInitListener {
 
         /** What's said for each detector label (see Onvif.detected). */
         @JvmStatic
-        fun buildPhrase(kind: String): String = if (kind == "Tamper") "Camera tampering detected" else "$kind detected"
+        fun buildPhrase(kind: String): String = when (kind) {
+            "Tamper" -> "Camera tampering detected"
+            Onvif.DOORBELL -> "Someone rang the doorbell"
+            else -> "$kind detected"
+        }
 
         /**
          * A voice installed on the TV, so an alert never waits on the internet: a TV set to Indian English whose

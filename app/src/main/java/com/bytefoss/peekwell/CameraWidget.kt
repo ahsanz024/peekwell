@@ -50,7 +50,7 @@ class CameraWidget : AppWidgetProvider() {
             for (id in ids) draw(ctx, manager, id)
             // Pause 1 h comes back once the pause runs out; an inexact alarm needs no permission, a minute late is fine
             val until = Cam.getPausedUntil(ctx)
-            if (until > 0) ctx.getSystemService(AlarmManager::class.java)?.set(AlarmManager.RTC, until + 1000, broadcast(ctx, ACTION_REDRAW))
+            if (until > 0 && until != Long.MAX_VALUE) ctx.getSystemService(AlarmManager::class.java)?.set(AlarmManager.RTC, until + 1000, broadcast(ctx, ACTION_REDRAW))
         }
 
         private fun broadcast(ctx: Context, action: String): PendingIntent = PendingIntent.getBroadcast(ctx, action.hashCode(),
@@ -76,12 +76,13 @@ class CameraWidget : AppWidgetProvider() {
             val hasCameras = cams.isNotEmpty()
             val isAlertsOn = Cam.isAlertsOn(ctx)
             val pausedUntil = Cam.getPausedUntil(ctx)
-            val pausedTime = if (pausedUntil > 0) DateFormat.getTimeFormat(ctx).format(Date(pausedUntil)) else ""
+            val pausedTime = if (pausedUntil > 0) Cam.describePause(ctx, pausedUntil) else ""
 
             views.setTextViewText(R.id.widget_status, when {
                 !hasCameras -> ""
                 !isAlertsOn -> "Alerts off"
-                pausedUntil > 0 -> "Paused until $pausedTime"
+                pausedUntil == Long.MAX_VALUE -> "Paused"
+                pausedUntil > 0 -> "Paused $pausedTime"
                 else -> "${cams.size} camera${if (cams.size == 1) "" else "s"}"
             })
             views.setOnClickPendingIntent(R.id.widget_title, openApp(ctx))
@@ -98,7 +99,7 @@ class CameraWidget : AppWidgetProvider() {
             views.setImageViewResource(R.id.widget_pause_icon, if (pausedUntil > 0) R.drawable.ic_alerts else R.drawable.ic_alerts_off)
             views.setTextViewText(R.id.widget_pause_label, if (pausedUntil > 0) "Resume" else "Pause 1 h")
             views.setContentDescription(R.id.widget_pause,
-                if (pausedUntil > 0) "Resume alerts, paused until $pausedTime" else "Pause alerts for 1 hour")
+                if (pausedUntil > 0) "Resume alerts, paused $pausedTime" else "Pause alerts for 1 hour")
             views.setContentDescription(R.id.widget_all, "All cameras")
             views.setContentDescription(R.id.widget_cycle, "Cycle")
             val width = manager.getAppWidgetOptions(id)?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, LABELS_MIN_WIDTH) ?: LABELS_MIN_WIDTH

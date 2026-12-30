@@ -2,6 +2,11 @@
 
 package com.bytefoss.peekwell
 
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.res.painterResource
 import android.os.Bundle
 import android.os.SystemClock
 import java.util.Locale
@@ -115,6 +120,14 @@ private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChang
     LaunchedEffect(Unit) { focus.requestFocus() }
     // OK and the remote's play/pause keys pause and resume, as TV players do; switching camera plays the new one
     var isPaused by remember(index) { mutableStateOf(false) }
+    // this camera's sound, as set in its settings; ▼ on the remote or the speaker button changes it, and it's kept
+    val ctx = LocalContext.current
+    var isSoundOn by remember(index) { mutableStateOf(cam.isSoundOn) }
+    fun toggleSound() {
+        isSoundOn = !isSoundOn
+        cam.isSoundOn = isSoundOn
+        Cam.setSoundOn(ctx, cam.host, isSoundOn)
+    }
     // the screen stays on while the picture plays, and may go to the screensaver while it's paused
     val view = LocalView.current
     DisposableEffect(isPaused) {
@@ -184,6 +197,14 @@ private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChang
                     }
                     return@onKeyEvent true
                 }
+                // not while Try again is up: its key presses reach here too, and ▼ there isn't a mute
+                if (keyEvent.key == Key.DirectionDown && !isVideoFailed) {
+                    if (keyEvent.type == KeyEventType.KeyUp) {
+                        toggleSound()
+                        labelRequest++ // the label says whether it's muted
+                    }
+                    return@onKeyEvent true
+                }
                 val pausedAfterKey = when (keyEvent.key) {
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> !isPaused
                     Key.MediaPlay -> false
@@ -241,7 +262,7 @@ private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChang
             val retryFocus = remember { FocusRequester() }
             LaunchedEffect(isVideoFailed) { if (!isVideoFailed) runCatching { focus.requestFocus() } }
             LiveVideo(
-                cam, hd = true, Modifier.fillMaxSize(), muted = false,
+                cam, hd = true, Modifier.fillMaxSize(), muted = !isSoundOn,
                 onFirstFrame = { Log.i("peekwell", "${cam.host}: full screen video in ${SystemClock.elapsedRealtime() - t0} ms") },
                 retryRequest = retryRequest, onFailed = { isVideoFailed = it }, isPaused = isPaused,
                 // a TextureView, fitted to the video's shape: it stays inside the screen, and it can be zoomed
@@ -269,10 +290,20 @@ private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChang
         // inside the TV's safe area; clear of a phone's status and navigation bars
         val edge = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
         StatusLabel(
-            (if (isPaused) "$name  ·  Paused" else name) + zoomText,
+            (if (isPaused) "$name  ·  Paused" else name) + (if (isSoundOn) "" else "  ·  Muted") + zoomText,
             if (isPaused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
             Modifier.align(Alignment.TopStart).then(edge).padding(if (isTv) 48.dp else 16.dp).alpha(label.value),
         )
+        // a phone: the speaker, always there in the top corner, mutes this camera or turns its sound back on
+        if (!isTv) {
+            FilledTonalIconButton(
+                onClick = { toggleSound() },
+                modifier = Modifier.align(Alignment.TopEnd).then(edge).padding(16.dp).focusProperties { canFocus = false },
+            ) {
+                Icon(painterResource(if (isSoundOn) R.drawable.ic_volume_up else R.drawable.ic_volume_off),
+                    if (isSoundOn) "Mute this camera" else "Turn this camera's sound on")
+            }
+        }
         // straight on the video; KeyHint's shadow keeps it readable on a bright picture
         Row(
             Modifier.align(Alignment.BottomStart).then(edge)
@@ -289,6 +320,7 @@ private fun Player(cams: List<Cam>, index: Int, backAction: String, onIndexChang
                 else -> {
                     KeyHint("OK", if (isPaused) "Play" else "Pause")
                     if (!isVideoFailed) KeyHint("▲", "Zoom")
+                    if (!isVideoFailed) KeyHint("▼", if (isSoundOn) "Mute" else "Sound on")
                     if (cams.size > 1) KeyHint("◀ ▶", "Switch camera")
                     KeyHint("Back", backAction)
                 }
