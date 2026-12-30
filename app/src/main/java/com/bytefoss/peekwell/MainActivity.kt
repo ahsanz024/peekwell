@@ -291,7 +291,7 @@ private fun Grid() {
         var sub = when (cams.size) { 0 -> ""; 1 -> "1 camera"; else -> "${cams.size} cameras" }
         if (cams.isNotEmpty()) sub += when {
             !alerts -> " · Motion alerts off"
-            allPausedUntil > 0 -> " · Motion alerts paused until " + DateFormat.getTimeFormat(ctx).format(Date(allPausedUntil))
+            allPausedUntil > 0 -> " · Motion alerts paused " + Cam.describePause(ctx, allPausedUntil)
             else -> " · Motion alerts on"
         }
         if (alerts && cams.isNotEmpty() && !overlayOk) sub += " · Allow Display over other apps for pop-ups"

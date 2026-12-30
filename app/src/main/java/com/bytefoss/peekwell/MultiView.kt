@@ -163,13 +163,14 @@ fun AllCameras(cams: List<Cam>, chosen: Int, onChoose: (Int) -> Unit, onOpen: (I
                         ) {
                             if (started.isAtLeast(Lifecycle.State.STARTED)) {
                                 LiveVideo(
-                                    cam, hd, Modifier.fillMaxSize(), muted = i != chosen, isFitted = true,
+                                    cam, hd, Modifier.fillMaxSize(), muted = i != chosen || !cam.isSoundOn, isFitted = true,
                                     onHasSound = { hasSound = it }, retryRequest = retryRequest, onFailed = { isFailed = it },
                                 )
                             }
                             if (isChosen) Box(Modifier.fillMaxSize().border(3.dp, MaterialTheme.colorScheme.primary))
                             StatusLabel(
-                                if (!isChosen) cam.name else if (hasSound) "${cam.name}  ·  Sound" else "${cam.name}  ·  No sound",
+                                if (!isChosen) cam.name else if (!cam.isSoundOn) "${cam.name}  ·  Muted"
+                                else if (hasSound) "${cam.name}  ·  Sound" else "${cam.name}  ·  No sound",
                                 if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                 Modifier.align(Alignment.TopStart).padding(if (isTv) 16.dp else 8.dp),
                                 isSmall = true,
@@ -281,7 +282,7 @@ fun CycleCameras(cams: List<Cam>) {
                     // covered what's shown, its loader included. It keeps playing, and fills the screen on its turn
                     cams[i], hd = false,
                     (if (isShown) Modifier.fillMaxSize() else Modifier.size(1.dp)).zIndex(if (isShown) 1f else 0f).alpha(if (isShown) 1f else 0f),
-                    muted = !isShown, isFitted = true,
+                    muted = !isShown || !cams[i].isSoundOn, isFitted = true,
                 )
             }
         }

@@ -42,7 +42,7 @@ object SetupTransfer {
      * Settings that stay with a device: whether it alerts at all (a phone may stay quiet while the TV alerts), how its
      * own TV crops the picture, a pause for a while, bookkeeping.
      */
-    private val KEPT_HERE = setOf("alerts", "screen_inset", "paused_until", "pause_minutes", "streams_checked")
+    private val KEPT_HERE = setOf("alerts", "screen_inset", "paused_until", "pause_minutes", "streams_checked", "doorbell")
     private const val CAMS = "cams"
 
     // ---- what's sent ----------------------------------------------------------------------------------------------

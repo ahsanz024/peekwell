@@ -453,12 +453,15 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
     val userField = rememberTextFieldState(cam.user)
     val passField = rememberTextFieldState(cam.pass)
     val kindsSwitchedOff = remember { mutableStateListOf<String>().apply { addAll(cam.kindsOff) } }
+    val isDoorbellSaved = remember { cam.host in Cam.getDoorbellHosts(ctx) }
+    var isDoorbellOn by remember { mutableStateOf(isDoorbellSaved) }
+    var isSoundChosen by remember { mutableStateOf(cam.isSoundOn) }
     var isDeleteAsked by remember { mutableStateOf(false) }
     var isDiscardAsked by remember { mutableStateOf(false) }
     // anything typed or chosen that Save would keep
     val isChanged = nameField.text.toString().trim() != cam.name || hostField.text.toString().trim() != cam.host ||
             userField.text.toString().trim() != cam.user || passField.text.toString() != cam.pass ||
-            kindsSwitchedOff.toSet() != cam.kindsOff
+            kindsSwitchedOff.toSet() != cam.kindsOff || isDoorbellOn != isDoorbellSaved || isSoundChosen != cam.isSoundOn
     var status by remember { mutableStateOf("") }
     var isProblem by remember { mutableStateOf(false) } // status is something to fix: shown in the error colour
     // testing or saving: the loader shows, and presses meanwhile are ignored rather than starting a second one
@@ -478,6 +481,8 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
         pass = passField.text.toString()
         if (name.isEmpty()) name = host
         kindsOff = HashSet(kindsSwitchedOff)
+        isSoundOn = isSoundChosen
+        isPaused = cam.isPaused // paused from the grid: an edit doesn't resume it
         deviceId = cam.deviceId // the same camera, wherever its address is
     }
 
@@ -505,6 +510,17 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
         if (!Settings.canDrawOverlays(ctx)) askOverlayPermission(ctx)?.let { showStatus(it, problem = true) }
         ctx.startForegroundService(Intent(ctx, MotionService::class.java).putExtra("test", index))
         showStatus("Press Home to see the test alert over other apps")
+    }
+
+    /** The doorbell's pop-up and announcement for this camera now, as if its microphone had heard the chime. */
+    fun sendTestDoorbell() {
+        if (!Cam.isAlertsOn(ctx)) {
+            showStatus("Turn on motion alerts in Settings first", problem = true)
+            return
+        }
+        if (!Settings.canDrawOverlays(ctx)) askOverlayPermission(ctx)?.let { showStatus(it, problem = true) }
+        ctx.startForegroundService(Intent(ctx, MotionService::class.java).putExtra("test_doorbell", index))
+        showStatus("Press Home to see the doorbell alert over other apps")
     }
 
     fun saveAndClose() {
@@ -548,11 +564,14 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
                 }
             }
             cams[index] = camera
+            Cam.setDoorbell(ctx, cam.host, false)
+            Cam.setDoorbell(ctx, camera.host, isDoorbellOn)
             saveAndClose()
         }
     }
 
     fun deleteCamera() {
+        Cam.setDoorbell(ctx, cam.host, false)
         cams.removeAt(index)
         saveAndClose()
     }
@@ -579,6 +598,37 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
             if (cam.kinds.isEmpty()) "Save to see what this camera can detect"
             else "Only the ones turned on alert on this TV. When several happen together, the most important is shown."
         )
+        // its sound where one camera is heard: full screen, the chosen one in All cameras, Cycle
+        Heading("Sound")
+        FlowRow(Modifier.padding(top = 8.dp)) {
+            FilterChip(
+                selected = isSoundChosen,
+                onClick = { isSoundChosen = !isSoundChosen },
+                label = { Text("Play this camera's sound") },
+                modifier = Modifier.focusIndicator(FilterChipDefaults.shape),
+                leadingIcon = if (isSoundChosen) ({ Icon(painterResource(R.drawable.ic_check), null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
+            )
+        }
+        Hint("When it's full screen, or the one picked in All cameras. ▼ on the remote, or the speaker on a phone, " +
+            "changes it there too. Pop-ups are always silent.")
+        // the camera's microphone, listened to on this device for the doorbell's ding-dong
+        Heading("Doorbell")
+        FlowRow(Modifier.padding(top = 8.dp)) {
+            FilterChip(
+                selected = isDoorbellOn,
+                onClick = { isDoorbellOn = !isDoorbellOn },
+                label = { Text("Listen for the doorbell") },
+                modifier = Modifier.focusIndicator(FilterChipDefaults.shape),
+                leadingIcon = if (isDoorbellOn) ({ Icon(painterResource(R.drawable.ic_check), null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
+            )
+        }
+        val doorbellProblem = MotionService.doorbellProblems[cam.host]
+        if (isDoorbellOn && isDoorbellSaved && doorbellProblem != null) {
+            Text(doorbellProblem, Modifier.padding(top = 8.dp).widthIn(max = TEXT_WIDTH),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        } else {
+            Hint("Shows this camera when its microphone hears your doorbell's ding-dong. Only this device listens.")
+        }
         FlowRow(
             Modifier.padding(top = 24.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -586,6 +636,7 @@ private fun Setup(activity: ComponentActivity, cams: MutableList<Cam>, index: In
             Action("Save", isPrimary = true, Modifier.focusRequester(saveFocus)) { saveCamera() }
             Action("Test") { testLogin() }
             Action("Test alert") { sendTestAlert() }
+            if (isDoorbellSaved) Action("Test doorbell") { sendTestDoorbell() }
             OutlinedButton(
                 onClick = { isDeleteAsked = true }, modifier = Modifier.focusIndicator(CircleShape), shapes = ButtonDefaults.shapes(),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1112,14 +1163,20 @@ private fun AlertSettings(ctx: Context, askOverlayPermission: () -> Unit) {
     Heading("Pause all alerts")
     val pauseMinutes = remember { mutableStateOf(Cam.getPauseMinutes(ctx).toString()) }
     var pausedUntil by remember { mutableLongStateOf(Cam.getPausedUntil(ctx)) }
-    Connected(listOf("0" to "Off", "30" to "30 min", "60" to "1 hour", "180" to "3 hours", "480" to "8 hours"), pauseMinutes) {
+    Connected(listOf("0" to "Off", "30" to "30 min", "60" to "1 hour", "180" to "3 hours", "480" to "8 hours",
+        Cam.PAUSE_UNTIL_RESUMED.toString() to "Until resumed"), pauseMinutes) {
         Cam.pauseAllAlerts(ctx, it.toInt())
         pausedUntil = Cam.getPausedUntil(ctx)
     }
+    // a TV has no home-screen widgets: point to Resume on one only where there can be one
+    val hasWidgets = remember { ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS) }
     Hint(
-        if (pausedUntil > 0) "Every camera is quiet until " + DateFormat.getTimeFormat(ctx).format(Date(pausedUntil))
-        else "Every camera stays quiet for that long, then alerts come back on their own. To pause one camera until " +
-            "you resume it, hold OK on it in the grid."
+        if (pausedUntil == Long.MAX_VALUE) "Motion alerts are quiet on this device until you choose Off here" +
+            (if (hasWidgets) ", or Resume on the widget" else "") + ". The doorbell still shows."
+        else if (pausedUntil > 0) "Motion alerts are quiet on this device " + Cam.describePause(ctx, pausedUntil) +
+            ". The doorbell still shows."
+        else "Motion alerts stay quiet on this device for that long, then come back on their own; the doorbell still " +
+            "shows. To pause one camera until you resume it, hold OK on it in the grid."
     )
 
     Heading("Pop-up size")

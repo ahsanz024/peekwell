@@ -29,6 +29,8 @@ class Cam {
     @JvmField var deviceId = ""
     // Paused from the grid: no alerts from it until the user resumes them
     @JvmField var isPaused = false
+    // Its sound plays where one camera is heard (full screen, the chosen one in All cameras, Cycle); off mutes it there
+    @JvmField var isSoundOn = true
     // A new address discovery found it at, waiting for the user to accept (Cam.applyDiscovery); "" when none. And the
     // last one the user turned down, so it isn't offered again
     @JvmField var movedTo = ""
@@ -90,6 +92,7 @@ class Cam {
                         kindsOff = cameraJson.optJSONArray("kinds_off")?.let { HashSet(readStrings(it)) } ?: getKindsOff(ctx)
                         deviceId = cameraJson.optString("device_id")
                         isPaused = cameraJson.optBoolean("paused")
+                        isSoundOn = cameraJson.optBoolean("sound", true)
                         movedTo = cameraJson.optString("moved_to")
                         moveDeclined = cameraJson.optString("move_declined")
                     }
@@ -108,6 +111,7 @@ class Cam {
                     .put("pass", camera.pass).put("events", camera.eventsUrl).put("stream_hd", camera.streamUrlHd)
                     .put("stream_sd", camera.streamUrlSd).put("kinds", JSONArray(camera.kinds))
                     .put("kinds_off", JSONArray(camera.kindsOff.sorted())).put("device_id", camera.deviceId).put("paused", camera.isPaused)
+                    .put("sound", camera.isSoundOn)
                     .put("moved_to", camera.movedTo).put("move_declined", camera.moveDeclined))
             }
             getPrefs(ctx).edit().putString("cams", camerasJson.toString()).apply()
@@ -125,6 +129,36 @@ class Cam {
                 .sortedWith(compareByDescending<Map.Entry<Pair<String, String>, List<IndexedValue<Cam>>>> { it.value.size }
                     .thenByDescending { sharing -> sharing.value.maxOf { it.index } })
                 .map { (login, sharing) -> login to sharing.map { it.value.name } }
+
+        /**
+         * The cameras this device listens to for the doorbell, by address. Kept per device, like alerts: each listener
+         * holds one of the camera's few RTSP connections, so a phone shouldn't take one because the TV does.
+         */
+        @JvmStatic
+        fun getDoorbellHosts(ctx: Context): Set<String> {
+            val saved = getPrefs(ctx).getStringSet("doorbell", null) ?: return emptySet()
+            // only cameras still in the list: Get setup can replace them, and another camera may get the address later
+            val hosts = loadCameras(ctx).map { it.host }.toSet()
+            return saved.filterTo(HashSet()) { it in hosts }
+        }
+
+        /** Turns listening on or off for the camera at host, which may be one not saved yet (an edit being saved). */
+        @JvmStatic
+        fun setDoorbell(ctx: Context, host: String, on: Boolean) {
+            val hosts = getDoorbellHosts(ctx).toMutableSet()
+            if (on) hosts += host else hosts -= host
+            getPrefs(ctx).edit().putStringSet("doorbell", hosts).apply()
+        }
+
+        /** Turns the sound of the camera at host on or off, from the viewer, without opening its settings. */
+        @JvmStatic
+        fun setSoundOn(ctx: Context, host: String, on: Boolean) {
+            val cams = loadCameras(ctx)
+            cams.firstOrNull { it.host == host }?.let {
+                it.isSoundOn = on
+                saveCameras(ctx, cams)
+            }
+        }
 
         /** Motion alerts, for all cameras. On until the user turns them off. */
         @JvmStatic
@@ -223,6 +257,10 @@ class Cam {
                 applyDiscovery(cams, found)
                 val isMoved = cam.movedTo == offeredTo
                 if (isMoved) {
+                    if (cam.host in getDoorbellHosts(ctx)) {
+                        setDoorbell(ctx, cam.host, false)
+                        setDoorbell(ctx, offeredTo, true)
+                    }
                     cam.moveTo(offeredTo)
                     cam.movedTo = ""
                     Log.i("peekwell", "${cam.name} moved to $offeredTo")
@@ -342,11 +380,22 @@ class Cam {
         @JvmStatic
         fun setAlertSize(ctx: Context, size: String) = getPrefs(ctx).edit().putString("alert_size", size).apply()
 
-        /** Pause from Settings: every camera stays quiet for minutes, then alerts come back; 0 resumes them now. */
+        /** A pause with no end: alerts stay off on this device until the user resumes them. */
+        const val PAUSE_UNTIL_RESUMED = -1
+
+        /**
+         * Pause from Settings: every camera stays quiet for minutes, then alerts come back; 0 resumes them now, and
+         * PAUSE_UNTIL_RESUMED keeps them quiet until the user resumes them.
+         */
         @JvmStatic
         fun pauseAllAlerts(ctx: Context, minutes: Int) {
+            val until = when {
+                minutes == 0 -> 0L
+                minutes < 0 -> Long.MAX_VALUE
+                else -> System.currentTimeMillis() + minutes * 60_000L
+            }
             getPrefs(ctx).edit()
-                .putLong("paused_until", if (minutes == 0) 0L else System.currentTimeMillis() + minutes * 60_000L)
+                .putLong("paused_until", until)
                 .putInt("pause_minutes", minutes).apply()
             CameraWidget.update(ctx)
         }
@@ -358,7 +407,13 @@ class Cam {
             return if (until > System.currentTimeMillis()) until else 0L
         }
 
-        /** The pause chosen in Settings while it lasts, in minutes; 0 when there's none. */
+        /** "until 10:42", or "until you resume them" for a pause with no end. */
+        @JvmStatic
+        fun describePause(ctx: Context, until: Long): String =
+            if (until == Long.MAX_VALUE) "until you resume them"
+            else "until " + android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(until))
+
+        /** The pause chosen in Settings while it lasts, in minutes (PAUSE_UNTIL_RESUMED for one with no end); 0 when there's none. */
         @JvmStatic
         fun getPauseMinutes(ctx: Context): Int = if (getPausedUntil(ctx) > 0) getPrefs(ctx).getInt("pause_minutes", 0) else 0
 
